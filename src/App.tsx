@@ -1,0 +1,983 @@
+import { useEffect, useMemo, useState } from 'react';
+import {
+  AlertCircle,
+  BookOpen,
+  CheckCircle2,
+  Compass,
+  CopyPlus,
+  FileCode2,
+  FolderOpen,
+  Globe,
+  Monitor,
+  Moon,
+  Play,
+  Plus,
+  Search,
+  Sun,
+  BarChart3,
+} from 'lucide-react';
+import {
+  CardType,
+  Deck,
+  DeckEntry,
+  DeckFormat,
+  DeckZone,
+  GroupByOption,
+  Locale,
+  RiftCard,
+  SortByOption,
+  ViewMode,
+} from './types/riftbound';
+import { SAMPLE_DECKS } from './data/sampleDecks';
+import {
+  getDeckDomainIdentity,
+  getPrimaryPrintingScore,
+  parseDecklistText,
+  validateDeck,
+} from './utils/rules';
+import { t } from './utils/i18n';
+import { DomainPip } from './components/DomainBadge';
+import { CardPreviewPane } from './components/CardPreviewPane';
+import { QuickAddBar } from './components/QuickAddBar';
+import { DeckWorkspace } from './components/DeckWorkspace';
+import { StatsView } from './components/StatsView';
+import { PrimerView } from './components/PrimerView';
+import { PlaytestView } from './components/PlaytestView';
+import {
+  BulkEditDialog,
+  CardBrowserDialog,
+  CreateDeckDialog,
+  CreateDeckResult,
+  MyDecksDialog,
+  SyntaxHelpDialog,
+  TagEditorDialog,
+} from './components/DeckModals';
+
+const STORAGE_DECKS_KEY = 'riftfield-decks-v1';
+const STORAGE_ACTIVE_KEY = 'riftfield-active-deck-v1';
+const STORAGE_LOCALE_KEY = 'riftfield-locale-v1';
+const STORAGE_THEME_KEY = 'riftfield-color-scheme';
+
+type ThemePref = 'system' | 'light' | 'dark';
+type ActiveTab = 'decklist' | 'stats' | 'primer' | 'playtest';
+
+function loadStoredDecks(): Deck[] {
+  try {
+    const raw = localStorage.getItem(STORAGE_DECKS_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+    }
+  } catch {
+    // ignore storage errors
+  }
+  return SAMPLE_DECKS;
+}
+
+export function App() {
+  const [cards, setCards] = useState<RiftCard[]>([]);
+  const [loadingCards, setLoadingCards] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
+
+  const [decks, setDecks] = useState<Deck[]>(loadStoredDecks);
+  const [activeDeckId, setActiveDeckId] = useState<string>(() => {
+    try {
+      const saved = localStorage.getItem(STORAGE_ACTIVE_KEY);
+      if (saved) return saved;
+    } catch {
+      // ignore
+    }
+    return SAMPLE_DECKS[0].id;
+  });
+
+  const [locale, setLocale] = useState<Locale>(() => {
+    try {
+      const saved = localStorage.getItem(STORAGE_LOCALE_KEY);
+      if (saved === 'en' || saved === 'zh-Hant') return saved;
+    } catch {
+      // ignore
+    }
+    return 'zh-Hant';
+  });
+
+  const [theme, setTheme] = useState<ThemePref>(() => {
+    try {
+      const saved = localStorage.getItem(STORAGE_THEME_KEY);
+      if (saved === 'light' || saved === 'dark') return saved;
+    } catch {
+      // ignore
+    }
+    return 'system';
+  });
+
+  const [activeTab, setActiveTab] = useState<ActiveTab>('decklist');
+  const [viewMode, setViewMode] = useState<ViewMode>('text');
+  const [groupBy, setGroupBy] = useState<GroupByOption>('type');
+  const [sortBy, setSortBy] = useState<SortByOption>('energy');
+
+  // Preview state
+  const [previewState, setPreviewState] = useState<{
+    card: RiftCard | null;
+    zone?: DeckZone;
+    qty?: number;
+    tag?: string;
+  }>({ card: null });
+
+  // Modals & Popovers
+  const [showCreateModal, setShowCreateModal] = useState(false);
+  const [showDecksModal, setShowDecksModal] = useState(false);
+  const [showBulkModal, setShowBulkModal] = useState(false);
+  const [showSyntaxModal, setShowSyntaxModal] = useState(false);
+  const [showLegalityDetails, setShowLegalityDetails] = useState(false);
+  const [browserConfig, setBrowserConfig] = useState<{
+    open: boolean;
+    filterType: CardType | 'All' | 'Champion';
+    targetZone: DeckZone;
+  }>({ open: false, filterType: 'All', targetZone: 'main' });
+  const [tagDialog, setTagDialog] = useState<{
+    open: boolean;
+    cardId: string;
+    currentTag: string;
+  }>({ open: false, cardId: '', currentTag: '' });
+
+  const [toast, setToast] = useState<string | null>(null);
+
+  const showToast = (msg: string) => {
+    setToast(msg);
+    setTimeout(() => {
+      setToast((curr) => (curr === msg ? null : curr));
+    }, 2200);
+  };
+
+  // Load cards catalog
+  useEffect(() => {
+    fetch('/data/cards.json')
+      .then((res) => {
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        return res.json();
+      })
+      .then((data: RiftCard[]) => {
+        setCards(data);
+        setLoadingCards(false);
+      })
+      .catch((err) => {
+        setLoadError(err.message);
+        setLoadingCards(false);
+      });
+  }, []);
+
+  // Persist decks, locale, theme
+  useEffect(() => {
+    try {
+      localStorage.setItem(STORAGE_DECKS_KEY, JSON.stringify(decks));
+    } catch {
+      // ignore
+    }
+  }, [decks]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(STORAGE_ACTIVE_KEY, activeDeckId);
+    } catch {
+      // ignore
+    }
+  }, [activeDeckId]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(STORAGE_LOCALE_KEY, locale);
+    } catch {
+      // ignore
+    }
+  }, [locale]);
+
+  useEffect(() => {
+    const meta = document.querySelector('meta[name="color-scheme"]');
+    if (meta) {
+      meta.setAttribute('content', theme === 'system' ? 'light dark' : theme);
+    }
+    try {
+      if (theme === 'system') localStorage.removeItem(STORAGE_THEME_KEY);
+      else localStorage.setItem(STORAGE_THEME_KEY, theme);
+    } catch {
+      // ignore
+    }
+  }, [theme]);
+
+  const cardMap = useMemo(() => {
+    const map = new Map<string, RiftCard>();
+    for (const c of cards) map.set(c.id, c);
+    return map;
+  }, [cards]);
+
+  const activeDeck = useMemo(() => {
+    return decks.find((d) => d.id === activeDeckId) ?? decks[0];
+  }, [decks, activeDeckId]);
+
+  // Seed initial preview to deck Legend or Chosen Champion when cards load
+  useEffect(() => {
+    if (!previewState.card && cards.length > 0 && activeDeck) {
+      const initial =
+        (activeDeck.legendId && cardMap.get(activeDeck.legendId)) ||
+        (activeDeck.championId && cardMap.get(activeDeck.championId)) ||
+        null;
+      if (initial) {
+        setPreviewState({
+          card: initial,
+          zone: activeDeck.legendId ? 'legend' : 'champion',
+          qty: 1,
+        });
+      }
+    }
+  }, [cards.length, activeDeck, cardMap, previewState.card]);
+
+  const allowedDomains = useMemo(
+    () => (activeDeck ? getDeckDomainIdentity(activeDeck, cardMap) : []),
+    [activeDeck, cardMap]
+  );
+
+  const legendCard = activeDeck?.legendId ? cardMap.get(activeDeck.legendId) : undefined;
+
+  const legality = useMemo(
+    () =>
+      activeDeck
+        ? validateDeck(activeDeck, cardMap, locale)
+        : {
+            isLegal: false,
+            checks: [],
+            violationsByCardName: {},
+            mainCount: 0,
+            runeCount: 0,
+            battlefieldCount: 0,
+            sideboardCount: 0,
+            totalDeckCards: 0,
+          },
+    [activeDeck, cardMap, locale]
+  );
+
+  const updateActiveDeck = (updater: (d: Deck) => Deck) => {
+    if (!activeDeck) return;
+    setDecks((prev) =>
+      prev.map((d) =>
+        d.id === activeDeck.id
+          ? { ...updater(d), updatedAt: new Date().toISOString() }
+          : d
+      )
+    );
+  };
+
+  const adjustZoneList = (
+    list: DeckEntry[],
+    cardId: string,
+    delta: number,
+    maxPerCard?: number
+  ): DeckEntry[] => {
+    const idx = list.findIndex((e) => e.cardId === cardId);
+    if (idx === -1) {
+      if (delta <= 0) return list;
+      const qty = maxPerCard ? Math.min(delta, maxPerCard) : delta;
+      return [...list, { cardId, qty }];
+    }
+    const nextQty = list[idx].qty + delta;
+    if (nextQty <= 0) {
+      return list.filter((_, i) => i !== idx);
+    }
+    const clamped = maxPerCard ? Math.min(nextQty, maxPerCard) : nextQty;
+    return list.map((e, i) => (i === idx ? { ...e, qty: clamped } : e));
+  };
+
+  const handleAddCard = (card: RiftCard, requestedZone: DeckZone) => {
+    let zone = requestedZone;
+    if (card.type === 'Legend') zone = 'legend';
+    else if (card.type === 'Rune') zone = 'rune';
+    else if (card.type === 'Battlefield') zone = 'battlefield';
+
+    updateActiveDeck((d) => {
+      if (zone === 'legend') return { ...d, legendId: card.id };
+      if (zone === 'champion') return { ...d, championId: card.id };
+      if (zone === 'rune') return { ...d, runes: adjustZoneList(d.runes, card.id, 1, 12) };
+      if (zone === 'battlefield') {
+        return { ...d, battlefields: adjustZoneList(d.battlefields, card.id, 1, 1) };
+      }
+      if (zone === 'sideboard') {
+        return { ...d, sideboard: adjustZoneList(d.sideboard, card.id, 1, 3) };
+      }
+      if (zone === 'considering') {
+        return { ...d, considering: adjustZoneList(d.considering, card.id, 1) };
+      }
+      return { ...d, main: adjustZoneList(d.main, card.id, 1, 3) };
+    });
+
+    showToast(`+1 ${card.name} → ${zone}`);
+  };
+
+  const handleAdjustEntry = (
+    zone: 'main' | 'rune' | 'battlefield' | 'sideboard' | 'considering',
+    cardId: string,
+    delta: number
+  ) => {
+    updateActiveDeck((d) => {
+      if (zone === 'main') return { ...d, main: adjustZoneList(d.main, cardId, delta) };
+      if (zone === 'rune') return { ...d, runes: adjustZoneList(d.runes, cardId, delta, 12) };
+      if (zone === 'battlefield') {
+        return { ...d, battlefields: adjustZoneList(d.battlefields, cardId, delta, 1) };
+      }
+      if (zone === 'sideboard') {
+        return { ...d, sideboard: adjustZoneList(d.sideboard, cardId, delta) };
+      }
+      return { ...d, considering: adjustZoneList(d.considering, cardId, delta) };
+    });
+  };
+
+  const handleMoveEntry = (
+    fromZone: 'main' | 'sideboard' | 'considering',
+    toZone: 'main' | 'sideboard' | 'considering',
+    cardId: string
+  ) => {
+    updateActiveDeck((d) => {
+      const fromList = d[fromZone];
+      const existing = fromList.find((e) => e.cardId === cardId);
+      if (!existing) return d;
+      const nextFrom = adjustZoneList(fromList, cardId, -1);
+      const nextTo = adjustZoneList(d[toZone], cardId, 1);
+      return { ...d, [fromZone]: nextFrom, [toZone]: nextTo };
+    });
+  };
+
+  const handleAutoFillRunes = () => {
+    if (allowedDomains.length === 0) return;
+    const runeCards: RiftCard[] = [];
+    for (const dom of allowedDomains) {
+      const candidates = cards
+        .filter((c) => c.type === 'Rune' && c.domains.includes(dom))
+        .sort((a, b) => getPrimaryPrintingScore(a) - getPrimaryPrintingScore(b));
+      if (candidates[0]) runeCards.push(candidates[0]);
+    }
+    if (runeCards.length === 0) return;
+
+    const totalTarget = 12;
+    const baseEach = Math.floor(totalTarget / runeCards.length);
+    let rem = totalTarget - baseEach * runeCards.length;
+    const nextRunes: DeckEntry[] = runeCards.map((rc) => {
+      const extra = rem > 0 ? 1 : 0;
+      if (rem > 0) rem--;
+      return { cardId: rc.id, qty: baseEach + extra };
+    });
+
+    updateActiveDeck((d) => ({ ...d, runes: nextRunes }));
+    showToast(
+      locale === 'zh-Hant' ? '已自動補滿 12 張符文！' : 'Auto-filled 12 Runes!'
+    );
+  };
+
+  const handleSwapPrinting = (newCardId: string) => {
+    const oldCard = previewState.card;
+    const zone = previewState.zone;
+    if (!oldCard || !zone) return;
+    const nextCard = cardMap.get(newCardId);
+    if (!nextCard) return;
+
+    updateActiveDeck((d) => {
+      if (zone === 'legend') return { ...d, legendId: newCardId };
+      if (zone === 'champion') return { ...d, championId: newCardId };
+      const mapKey =
+        zone === 'rune'
+          ? 'runes'
+          : zone === 'battlefield'
+            ? 'battlefields'
+            : zone;
+      const list = d[mapKey];
+      const existing = list.find((e) => e.cardId === oldCard.id);
+      if (!existing) return d;
+      return {
+        ...d,
+        [mapKey]: list.map((e) =>
+          e.cardId === oldCard.id ? { ...e, cardId: newCardId } : e
+        ),
+      };
+    });
+
+    setPreviewState((prev) => ({ ...prev, card: nextCard }));
+  };
+
+  const handleCreateDeck = (opts: CreateDeckResult) => {
+    const now = new Date().toISOString();
+    const parsed = opts.importText.trim()
+      ? parseDecklistText(opts.importText, cards)
+      : null;
+
+    const legendId = parsed?.legendId ?? opts.legendId;
+    const championId = parsed?.championId ?? opts.championId;
+
+    const newDeck: Deck = {
+      id: `deck-${Date.now()}`,
+      name: opts.name,
+      format: opts.format,
+      description: '',
+      primer: '',
+      legendId,
+      championId,
+      main: parsed?.main ?? opts.main,
+      runes: parsed?.runes ?? opts.runes,
+      battlefields: parsed?.battlefields ?? opts.battlefields,
+      sideboard: parsed?.sideboard ?? [],
+      considering: parsed?.considering ?? [],
+      createdAt: now,
+      updatedAt: now,
+    };
+
+    setDecks((prev) => [newDeck, ...prev]);
+    setActiveDeckId(newDeck.id);
+    setActiveTab('decklist');
+
+    const previewTarget =
+      (legendId && cardMap.get(legendId)) ||
+      (championId && cardMap.get(championId)) ||
+      null;
+    if (previewTarget) {
+      setPreviewState({
+        card: previewTarget,
+        zone: legendId ? 'legend' : 'champion',
+        qty: 1,
+      });
+    }
+
+    showToast(locale === 'zh-Hant' ? `已建立「${newDeck.name}」` : `Created "${newDeck.name}"`);
+  };
+
+  const handleDuplicateDeck = (id: string) => {
+    const src = decks.find((d) => d.id === id);
+    if (!src) return;
+    const now = new Date().toISOString();
+    const copy: Deck = {
+      ...src,
+      id: `deck-${Date.now()}`,
+      name: `${src.name} (Copy)`,
+      createdAt: now,
+      updatedAt: now,
+    };
+    setDecks((prev) => [copy, ...prev]);
+    setActiveDeckId(copy.id);
+  };
+
+  const handleDeleteDeck = (id: string) => {
+    setDecks((prev) => {
+      const next = prev.filter((d) => d.id !== id);
+      if (activeDeckId === id && next[0]) {
+        setActiveDeckId(next[0].id);
+      }
+      return next;
+    });
+  };
+
+  const cycleTheme = () => {
+    setTheme((prev) =>
+      prev === 'system' ? 'dark' : prev === 'dark' ? 'light' : 'system'
+    );
+  };
+
+  if (loadingCards) {
+    return (
+      <div className="loading-screen">
+        <div className="loading-spinner" />
+        <p>Loading Riftbound card database (1,451 cards)...</p>
+      </div>
+    );
+  }
+
+  if (loadError) {
+    return (
+      <div className="loading-screen">
+        <p>Failed to load card database: {loadError}</p>
+      </div>
+    );
+  }
+
+  return (
+    <div className="app-shell">
+      {/* Global Sticky Top Navigation */}
+      <header className="top-nav">
+        <div className="top-nav__inner">
+          <div className="top-nav__left">
+            <div className="brand">
+              <span className="brand__mark">R</span>
+              <span className="brand__name">{t(locale, 'appName')}</span>
+              <span className="brand__badge">Riftbound</span>
+            </div>
+
+            <button
+              type="button"
+              className="btn btn--ghost btn--sm"
+              onClick={() => setShowDecksModal(true)}
+            >
+              <FolderOpen size={15} />
+              <span>
+                {t(locale, 'myDecks')} ({decks.length})
+              </span>
+            </button>
+
+            <button
+              type="button"
+              className="btn btn--primary btn--sm"
+              onClick={() => setShowCreateModal(true)}
+            >
+              <Plus size={15} />
+              <span>{t(locale, 'newDeck')}</span>
+            </button>
+
+            <button
+              type="button"
+              className="btn btn--ghost btn--sm"
+              onClick={() =>
+                setBrowserConfig({ open: true, filterType: 'All', targetZone: 'main' })
+              }
+            >
+              <Search size={15} />
+              <span>{t(locale, 'browseCards')}</span>
+            </button>
+          </div>
+
+          <div className="top-nav__right">
+            <button
+              type="button"
+              className="btn btn--ghost btn--sm"
+              onClick={() => setLocale((l) => (l === 'zh-Hant' ? 'en' : 'zh-Hant'))}
+              title="Switch Language"
+            >
+              <Globe size={15} />
+              <span>{locale === 'zh-Hant' ? '繁中' : 'EN'}</span>
+            </button>
+
+            <button
+              type="button"
+              className="btn btn--ghost btn--sm"
+              onClick={cycleTheme}
+              title={`Theme: ${theme}`}
+            >
+              {theme === 'light' ? (
+                <Sun size={15} />
+              ) : theme === 'dark' ? (
+                <Moon size={15} />
+              ) : (
+                <Monitor size={15} />
+              )}
+              <span>
+                {theme === 'light'
+                  ? t(locale, 'themeLight')
+                  : theme === 'dark'
+                    ? t(locale, 'themeDark')
+                    : t(locale, 'themeSystem')}
+              </span>
+            </button>
+          </div>
+        </div>
+      </header>
+
+      {/* Moxfield-style Deck Header Banner */}
+      {activeDeck && (
+        <section className="deck-banner">
+          <div className="deck-banner__inner">
+            <div className="deck-banner__top">
+              <div className="deck-identity">
+                <div className="deck-identity__title-row">
+                  <input
+                    type="text"
+                    className="deck-title-input"
+                    value={activeDeck.name}
+                    placeholder={t(locale, 'deckTitlePlaceholder')}
+                    aria-label="Deck Name"
+                    onChange={(e) =>
+                      updateActiveDeck((d) => ({ ...d, name: e.target.value }))
+                    }
+                  />
+                  <div className="deck-identity__pips">
+                    {allowedDomains.map((dm) => (
+                      <DomainPip key={dm} domain={dm} size="md" showLabel locale={locale} />
+                    ))}
+                  </div>
+                </div>
+
+                <div className="deck-identity__meta">
+                  <select
+                    className="format-select"
+                    aria-label={t(locale, 'formatLabel')}
+                    value={activeDeck.format}
+                    onChange={(e) =>
+                      updateActiveDeck((d) => ({
+                        ...d,
+                        format: e.target.value as DeckFormat,
+                      }))
+                    }
+                  >
+                    <option value="Constructed">Constructed</option>
+                    <option value="Best-of-3">Best-of-3</option>
+                    <option value="Casual">Casual</option>
+                  </select>
+
+                  <div className="legality-dropdown-wrap">
+                    <button
+                      type="button"
+                      className={`legality-btn ${legality.isLegal ? 'is-legal' : 'is-illegal'}`}
+                      aria-expanded={showLegalityDetails}
+                      onClick={() => setShowLegalityDetails((s) => !s)}
+                    >
+                      {legality.isLegal ? (
+                        <CheckCircle2 size={14} />
+                      ) : (
+                        <AlertCircle size={14} />
+                      )}
+                      <span>
+                        {legality.isLegal ? t(locale, 'legal') : t(locale, 'illegal')}
+                      </span>
+                      <span className="legality-btn__counts">
+                        ({legality.totalDeckCards}/40 · {legality.runeCount}/12 ·{' '}
+                        {legality.battlefieldCount}/3)
+                      </span>
+                    </button>
+
+                    {showLegalityDetails && (
+                      <div className="legality-popover">
+                        <div className="legality-popover__head">
+                          <strong>Riftbound Deck Rules</strong>
+                          <button
+                            type="button"
+                            className="btn-icon-xs"
+                            onClick={() => setShowLegalityDetails(false)}
+                          >
+                            ✕
+                          </button>
+                        </div>
+                        <ul className="legality-checklist">
+                          {legality.checks.map((chk) => (
+                            <li
+                              key={chk.id}
+                              className={chk.passed ? 'is-pass' : 'is-fail'}
+                            >
+                              <span>{chk.passed ? '✓' : '✕'}</span>
+                              <span className="chk-label">{chk.label}</span>
+                              <span className="chk-detail">{chk.detail}</span>
+                            </li>
+                          ))}
+                        </ul>
+                      </div>
+                    )}
+                  </div>
+                </div>
+              </div>
+
+              <div className="deck-banner__actions">
+                <button
+                  type="button"
+                  className="btn btn--secondary btn--sm"
+                  onClick={() => setShowBulkModal(true)}
+                >
+                  <FileCode2 size={15} />
+                  <span>{t(locale, 'bulkEdit')}</span>
+                </button>
+                <button
+                  type="button"
+                  className="btn btn--secondary btn--sm"
+                  onClick={() => handleDuplicateDeck(activeDeck.id)}
+                >
+                  <CopyPlus size={15} />
+                  <span>{t(locale, 'duplicateDeck')}</span>
+                </button>
+              </div>
+            </div>
+
+            {/* Sub-Navigation Tabs */}
+            <div className="deck-tabs" role="tablist" aria-label="Deck views">
+              <button
+                type="button"
+                role="tab"
+                aria-selected={activeTab === 'decklist'}
+                className="deck-tab"
+                onClick={() => setActiveTab('decklist')}
+              >
+                <Compass size={15} />
+                <span>{t(locale, 'tabDecklist')}</span>
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={activeTab === 'stats'}
+                className="deck-tab"
+                onClick={() => setActiveTab('stats')}
+              >
+                <BarChart3 size={15} />
+                <span>{t(locale, 'tabStats')}</span>
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={activeTab === 'primer'}
+                className="deck-tab"
+                onClick={() => setActiveTab('primer')}
+              >
+                <BookOpen size={15} />
+                <span>{t(locale, 'tabPrimer')}</span>
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={activeTab === 'playtest'}
+                className="deck-tab"
+                onClick={() => setActiveTab('playtest')}
+              >
+                <Play size={15} />
+                <span>{t(locale, 'tabPlaytest')}</span>
+              </button>
+            </div>
+          </div>
+        </section>
+      )}
+
+      {/* Main Content Area */}
+      {activeDeck && (
+        <main className="main-shell">
+          {activeTab === 'decklist' && (
+            <>
+              <QuickAddBar
+                allCards={cards}
+                allowedDomains={allowedDomains}
+                locale={locale}
+                onAddCard={handleAddCard}
+                onHoverCard={(c) => setPreviewState({ card: c })}
+                onOpenSyntaxHelp={() => setShowSyntaxModal(true)}
+              />
+
+              <div className="moxfield-split">
+                <div className="moxfield-split__preview">
+                  <CardPreviewPane
+                    card={previewState.card}
+                    allCards={cards}
+                    locale={locale}
+                    activeZone={previewState.zone}
+                    qtyInZone={previewState.qty}
+                    customTag={previewState.tag}
+                    onSwapPrinting={handleSwapPrinting}
+                    onQuickAdd={handleAddCard}
+                    onAdjustQty={
+                      previewState.card &&
+                      previewState.zone &&
+                      previewState.zone !== 'legend' &&
+                      previewState.zone !== 'champion'
+                        ? (delta) =>
+                            handleAdjustEntry(
+                              previewState.zone as
+                                | 'main'
+                                | 'rune'
+                                | 'battlefield'
+                                | 'sideboard'
+                                | 'considering',
+                              previewState.card!.id,
+                              delta
+                            )
+                        : undefined
+                    }
+                    onEditTag={
+                      previewState.card && previewState.zone === 'main'
+                        ? () =>
+                            setTagDialog({
+                              open: true,
+                              cardId: previewState.card!.id,
+                              currentTag: previewState.tag ?? '',
+                            })
+                        : undefined
+                    }
+                  />
+                </div>
+
+                <div className="moxfield-split__canvas">
+                  <DeckWorkspace
+                    deck={activeDeck}
+                    cardMap={cardMap}
+                    legality={legality}
+                    allowedDomains={allowedDomains}
+                    locale={locale}
+                    viewMode={viewMode}
+                    groupBy={groupBy}
+                    sortBy={sortBy}
+                    onChangeViewMode={setViewMode}
+                    onChangeGroupBy={setGroupBy}
+                    onChangeSortBy={setSortBy}
+                    onHoverCard={(card, zone, qty, tag) =>
+                      setPreviewState({ card, zone, qty, tag })
+                    }
+                    onAdjustEntry={handleAdjustEntry}
+                    onMoveEntry={handleMoveEntry}
+                    onEditTag={(cardId, currentTag) =>
+                      setTagDialog({
+                        open: true,
+                        cardId,
+                        currentTag: currentTag ?? '',
+                      })
+                    }
+                    onClearZoneSlot={(z) =>
+                      updateActiveDeck((d) =>
+                        z === 'legend'
+                          ? { ...d, legendId: null }
+                          : { ...d, championId: null }
+                      )
+                    }
+                    onOpenZonePicker={(target) => {
+                      const filterType: CardType | 'All' | 'Champion' =
+                        target === 'legend'
+                          ? 'Legend'
+                          : target === 'champion'
+                            ? 'Champion'
+                            : target === 'rune'
+                              ? 'Rune'
+                              : 'Battlefield';
+                      setBrowserConfig({
+                        open: true,
+                        filterType,
+                        targetZone: target,
+                      });
+                    }}
+                    onAutoFillRunes={handleAutoFillRunes}
+                  />
+                </div>
+              </div>
+            </>
+          )}
+
+          {activeTab === 'stats' && (
+            <StatsView deck={activeDeck} cardMap={cardMap} locale={locale} />
+          )}
+
+          {activeTab === 'primer' && (
+            <PrimerView
+              primer={activeDeck.primer}
+              locale={locale}
+              onChangePrimer={(next) =>
+                updateActiveDeck((d) => ({ ...d, primer: next }))
+              }
+            />
+          )}
+
+          {activeTab === 'playtest' && (
+            <div className="moxfield-split">
+              <div className="moxfield-split__preview">
+                <CardPreviewPane
+                  card={previewState.card}
+                  allCards={cards}
+                  locale={locale}
+                />
+              </div>
+              <div className="moxfield-split__canvas">
+                <PlaytestView
+                  deck={activeDeck}
+                  cardMap={cardMap}
+                  locale={locale}
+                  onHoverCard={(c) => setPreviewState({ card: c })}
+                />
+              </div>
+            </div>
+          )}
+        </main>
+      )}
+
+      {/* Dialogs */}
+      <CreateDeckDialog
+        open={showCreateModal}
+        onClose={() => setShowCreateModal(false)}
+        allCards={cards}
+        locale={locale}
+        onCreate={handleCreateDeck}
+      />
+
+      {activeDeck && (
+        <>
+          <MyDecksDialog
+            open={showDecksModal}
+            onClose={() => setShowDecksModal(false)}
+            decks={decks}
+            activeDeckId={activeDeck.id}
+            cardMap={cardMap}
+            locale={locale}
+            onSelectDeck={(id) => setActiveDeckId(id)}
+            onDuplicateDeck={handleDuplicateDeck}
+            onDeleteDeck={handleDeleteDeck}
+            onNewDeck={() => setShowCreateModal(true)}
+            onUpdateEnvTags={(id, tags) =>
+              setDecks((prev) =>
+                prev.map((d) =>
+                  d.id === id
+                    ? { ...d, envTags: tags, updatedAt: new Date().toISOString() }
+                    : d
+                )
+              )
+            }
+          />
+
+          <BulkEditDialog
+            open={showBulkModal}
+            onClose={() => setShowBulkModal(false)}
+            deck={activeDeck}
+            allCards={cards}
+            cardMap={cardMap}
+            locale={locale}
+            onApplyBulkText={(parsed) =>
+              updateActiveDeck((d) => ({
+                ...d,
+                legendId: parsed.legendId ?? d.legendId,
+                championId: parsed.championId ?? d.championId,
+                main: parsed.main,
+                runes: parsed.runes,
+                battlefields: parsed.battlefields,
+                sideboard: parsed.sideboard,
+                considering: parsed.considering,
+              }))
+            }
+          />
+
+          <CardBrowserDialog
+            open={browserConfig.open}
+            onClose={() => setBrowserConfig((c) => ({ ...c, open: false }))}
+            allCards={cards}
+            allowedDomains={allowedDomains}
+            legendTags={legendCard?.tags ?? []}
+            initialFilterType={browserConfig.filterType}
+            targetZone={browserConfig.targetZone}
+            locale={locale}
+            onAddCard={handleAddCard}
+            onHoverCard={(c) => setPreviewState({ card: c })}
+          />
+
+          <TagEditorDialog
+            open={tagDialog.open}
+            onClose={() => setTagDialog((s) => ({ ...s, open: false }))}
+            initialTag={tagDialog.currentTag}
+            cardName={cardMap.get(tagDialog.cardId)?.name ?? ''}
+            locale={locale}
+            onSaveTag={(nextTag) => {
+              updateActiveDeck((d) => ({
+                ...d,
+                main: d.main.map((e) =>
+                  e.cardId === tagDialog.cardId
+                    ? { ...e, customTag: nextTag || undefined }
+                    : e
+                ),
+              }));
+            }}
+          />
+        </>
+      )}
+
+      <SyntaxHelpDialog
+        open={showSyntaxModal}
+        onClose={() => setShowSyntaxModal(false)}
+        locale={locale}
+      />
+
+      {toast && (
+        <div className="toast-pill" role="status" aria-live="polite">
+          {toast}
+        </div>
+      )}
+    </div>
+  );
+}
+
+export default App;
