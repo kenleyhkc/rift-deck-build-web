@@ -44,6 +44,40 @@ jobs:
       - name: Deploy to GitHub Pages
         id: deployment
         uses: actions/deploy-pages@v4
+      - name: Verify deployed site renders content
+        env:
+          PAGE_URL: ${{ steps.deployment.outputs.page_url }}
+        run: |
+          URL="${PAGE_URL:-https://kenleyhkc.github.io/rift-deck-build-web/}"
+          echo "Verifying deployed site: ${URL}"
+
+          for i in $(seq 1 8); do
+            HTML="$(curl -fsSL --retry 2 "${URL}" || true)"
+            if echo "$HTML" | grep -q './assets/index-' && ! echo "$HTML" | grep -q '/src/main.tsx'; then
+              echo "Built HTML detected on attempt ${i}."
+              break
+            fi
+            if [ "$i" -eq 8 ]; then
+              echo "ERROR: Deployed HTML does not contain built Vite assets."
+              exit 1
+            fi
+            echo "Waiting for GitHub Pages propagation (attempt ${i}/8)..."
+            sleep 5
+          done
+
+          # Verify card database JSON is reachable
+          curl -fsSL "${URL}data/cards.json" | head -c 100 | grep -q '"id"'
+
+          # Verify real browser rendering produces non-empty app content inside #root
+          if command -v google-chrome >/dev/null 2>&1; then
+            DOM="$(google-chrome --headless=new --no-sandbox --disable-gpu --virtual-time-budget=10000 --dump-dom "${URL}" 2>/dev/null || true)"
+            if echo "$DOM" | grep -q 'class="app-shell"'; then
+              echo "Rendered app-shell verified in headless Chrome!"
+            else
+              echo "ERROR: Page did not render .app-shell content in headless Chrome."
+              exit 1
+            fi
+          fi
       - name: Notify Telegram
         if: success()
         env:
