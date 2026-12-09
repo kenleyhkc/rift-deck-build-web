@@ -408,6 +408,10 @@ export function App() {
 
     const legendId = parsed?.legendId ?? opts.legendId;
     const championId = parsed?.championId ?? opts.championId;
+    const extraLegends: DeckEntry[] =
+      !parsed && opts.legendIds.length > 1
+        ? opts.legendIds.slice(1).map((id) => ({ cardId: id, qty: 1 }))
+        : [];
 
     const newDeck: Deck = {
       id: `deck-${Date.now()}`,
@@ -421,7 +425,7 @@ export function App() {
       runes: parsed?.runes ?? opts.runes,
       battlefields: parsed?.battlefields ?? opts.battlefields,
       sideboard: parsed?.sideboard ?? [],
-      considering: parsed?.considering ?? [],
+      considering: parsed?.considering ?? extraLegends,
       createdAt: now,
       updatedAt: now,
     };

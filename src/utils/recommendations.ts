@@ -35,10 +35,15 @@ export function deduplicateWizardCards(cards: RiftCard[]): RiftCard[] {
 }
 
 export function getMatchingChampions(
-  legend: RiftCard,
+  legendOrLegends: RiftCard | RiftCard[],
   pool: RiftCard[]
 ): { matching: RiftCard[]; domainOnly: RiftCard[] } {
-  const allowedDomains = legend.domains.filter((d) => d !== 'Colorless');
+  const legends = Array.isArray(legendOrLegends) ? legendOrLegends : [legendOrLegends];
+  const allowedDomains = Array.from(
+    new Set(
+      legends.flatMap((l) => l.domains.filter((d) => d !== 'Colorless'))
+    )
+  );
   const allChamps = pool.filter(
     (c) => c.type === 'Unit' && c.supertype === 'Champion'
   );
@@ -48,7 +53,7 @@ export function getMatchingChampions(
 
   for (const champ of allChamps) {
     if (!cardMatchesDomains(champ, allowedDomains)) continue;
-    if (cardMatchesLegendTag(champ, legend)) {
+    if (legends.some((l) => cardMatchesLegendTag(champ, l))) {
       matching.push(champ);
     } else {
       domainOnly.push(champ);
@@ -115,22 +120,31 @@ export interface DeckRecommendations {
 }
 
 export function buildDeckRecommendations(
-  legend: RiftCard | null,
+  legendOrLegends: RiftCard | RiftCard[] | null,
   champion: RiftCard | null,
   pool: RiftCard[],
   locale: Locale
 ): DeckRecommendations {
   const zh = locale === 'zh-Hant';
-  const allowedDomains: Domain[] = legend
-    ? legend.domains.filter((d) => d !== 'Colorless')
-    : champion
-      ? champion.domains.filter((d) => d !== 'Colorless')
+  const legends: RiftCard[] = Array.isArray(legendOrLegends)
+    ? legendOrLegends
+    : legendOrLegends
+      ? [legendOrLegends]
       : [];
 
-  const anchorText = `${legend?.text ?? ''} ${champion?.text ?? ''}`;
+  const allowedDomains: Domain[] =
+    legends.length > 0
+      ? Array.from(
+          new Set(legends.flatMap((l) => l.domains.filter((d) => d !== 'Colorless')))
+        )
+      : champion
+        ? champion.domains.filter((d) => d !== 'Colorless')
+        : [];
+
+  const anchorText = `${legends.map((l) => l.text).join(' ')} ${champion?.text ?? ''}`;
   const anchorMechanics = detectMechanics(anchorText);
   const anchorTags = new Set<string>([
-    ...(legend?.tags ?? []),
+    ...legends.flatMap((l) => l.tags),
     ...(champion?.tags ?? []),
   ]);
 
@@ -143,11 +157,12 @@ export function buildDeckRecommendations(
   const isUsed = (card: RiftCard) => usedKeys.has(getWizardCanonicalKey(card));
 
   // 1. Signature cards & Champion copies
-  if (legend) {
+  for (const legend of legends) {
     const sigs = pool.filter(
       (c) =>
         c.supertype === 'Signature' &&
         c.type !== 'Legend' &&
+        !isUsed(c) &&
         cardMatchesLegendTag(c, legend) &&
         cardMatchesDomains(c, allowedDomains)
     );
@@ -180,13 +195,13 @@ export function buildDeckRecommendations(
     });
   }
 
-  if (legend) {
+  if (legends.length > 0) {
     const altChamps = pool.filter(
       (c) =>
         c.type === 'Unit' &&
         c.supertype === 'Champion' &&
         !isUsed(c) &&
-        cardMatchesLegendTag(c, legend) &&
+        legends.some((l) => cardMatchesLegendTag(c, l)) &&
         cardMatchesDomains(c, allowedDomains)
     );
     for (const ac of altChamps) {
@@ -208,7 +223,11 @@ export function buildDeckRecommendations(
     if (c.supertype === 'Token') return false;
     if (isUsed(c)) return false;
     if (!cardMatchesDomains(c, allowedDomains)) return false;
-    if (c.supertype === 'Signature' && legend && !cardMatchesLegendTag(c, legend)) {
+    if (
+      c.supertype === 'Signature' &&
+      legends.length > 0 &&
+      !legends.some((l) => cardMatchesLegendTag(c, l))
+    ) {
       return false;
     }
     return true;

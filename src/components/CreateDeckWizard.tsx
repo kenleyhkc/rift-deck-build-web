@@ -10,6 +10,7 @@ import {
   Search,
   Sparkles,
   Wand2,
+  X,
 } from 'lucide-react';
 import {
   DeckEntry,
@@ -33,6 +34,7 @@ export interface CreateDeckResult {
   name: string;
   format: DeckFormat;
   legendId: string | null;
+  legendIds: string[];
   championId: string | null;
   main: DeckEntry[];
   runes: DeckEntry[];
@@ -61,10 +63,10 @@ export const CreateDeckDialog: React.FC<{
   const [autoNamedFrom, setAutoNamedFrom] = useState<string>('');
   const [format, setFormat] = useState<DeckFormat>('Constructed');
 
-  // Step 1 state
+  // Step 1 state (supports multi-select Legends)
   const [legendSearch, setLegendSearch] = useState('');
   const [legendDomain, setLegendDomain] = useState<Domain | 'All'>('All');
-  const [selectedLegendId, setSelectedLegendId] = useState<string | null>(null);
+  const [selectedLegendIds, setSelectedLegendIds] = useState<string[]>([]);
 
   // Step 2 state
   const [selectedChampionId, setSelectedChampionId] = useState<string | null>(null);
@@ -98,16 +100,22 @@ export const CreateDeckDialog: React.FC<{
     });
   }, [pool, legendSearch, legendDomain]);
 
-  const selectedLegend = selectedLegendId ? poolMap.get(selectedLegendId) ?? null : null;
+  const selectedLegends = useMemo(
+    () =>
+      selectedLegendIds
+        .map((id) => poolMap.get(id))
+        .filter((c): c is RiftCard => Boolean(c)),
+    [selectedLegendIds, poolMap]
+  );
   const selectedChampion = selectedChampionId ? poolMap.get(selectedChampionId) ?? null : null;
 
   const championGroups = useMemo(() => {
-    if (!selectedLegend) return { matching: [], domainOnly: [] };
-    return getMatchingChampions(selectedLegend, pool);
-  }, [selectedLegend, pool]);
+    if (selectedLegends.length === 0) return { matching: [], domainOnly: [] };
+    return getMatchingChampions(selectedLegends, pool);
+  }, [selectedLegends, pool]);
 
   const recommendations = useMemo(() => {
-    if (!selectedLegend && !selectedChampion) {
+    if (selectedLegends.length === 0 && !selectedChampion) {
       return {
         signaturesAndChamps: [],
         synergyCards: [],
@@ -117,8 +125,8 @@ export const CreateDeckDialog: React.FC<{
         detectedThemes: [],
       };
     }
-    return buildDeckRecommendations(selectedLegend, selectedChampion, pool, locale);
-  }, [selectedLegend, selectedChampion, pool, locale]);
+    return buildDeckRecommendations(selectedLegends, selectedChampion, pool, locale);
+  }, [selectedLegends, selectedChampion, pool, locale]);
 
   const parsedImport = useMemo(
     () => (importText.trim() ? parseDecklistText(importText, allCards) : null),
@@ -133,7 +141,7 @@ export const CreateDeckDialog: React.FC<{
     setFormat('Constructed');
     setLegendSearch('');
     setLegendDomain('All');
-    setSelectedLegendId(null);
+    setSelectedLegendIds([]);
     setSelectedChampionId(null);
     setShowOtherChamps(false);
     setMainQtyMap({});
@@ -145,27 +153,36 @@ export const CreateDeckDialog: React.FC<{
     setImportText('');
   };
 
-  const handleSelectLegend = (leg: RiftCard) => {
-    const isSame = selectedLegendId === leg.id;
-    if (isSame) {
-      setSelectedLegendId(null);
-      setSelectedChampionId(null);
-      setMainQtyMap({});
-      setRuneQtyMap({});
-      setBfQtyMap({});
-      return;
-    }
-    setSelectedLegendId(leg.id);
+  const handleToggleLegend = (leg: RiftCard) => {
+    const exists = selectedLegendIds.includes(leg.id);
+    const nextIds = exists
+      ? selectedLegendIds.filter((id) => id !== leg.id)
+      : [...selectedLegendIds, leg.id];
+
+    setSelectedLegendIds(nextIds);
     setInspectedCard(leg);
 
+    const nextLegends = nextIds
+      .map((id) => poolMap.get(id))
+      .filter((c): c is RiftCard => Boolean(c));
+
     // Update auto-suggested deck name if user hasn't manually customized it
-    const suggestedName = getCanonicalName(leg.name);
+    const suggestedName =
+      nextLegends.length === 1
+        ? getCanonicalName(nextLegends[0].name)
+        : nextLegends.length > 1
+          ? nextLegends
+              .map((l) => getCanonicalName(l.name).split(' - ')[0])
+              .slice(0, 3)
+              .join(' / ')
+          : '';
+
     if (!name.trim() || name === autoNamedFrom) {
       setName(suggestedName);
       setAutoNamedFrom(suggestedName);
     }
 
-    // Reset downstream picks when changing Legend
+    // Reset downstream picks when changing Legends
     setSelectedChampionId(null);
     setMainQtyMap({});
     setRuneQtyMap({});
@@ -173,7 +190,7 @@ export const CreateDeckDialog: React.FC<{
   };
 
   const handleAdvanceToStep2 = () => {
-    if (!selectedLegend) return;
+    if (selectedLegends.length === 0) return;
     // Pre-select if there is only 1 matching Champion, or keep user's current choice
     if (!selectedChampionId && championGroups.matching.length === 1) {
       setSelectedChampionId(championGroups.matching[0].id);
@@ -301,7 +318,8 @@ export const CreateDeckDialog: React.FC<{
     onCreate({
       name: name.trim() || (zh ? '新牌組' : 'New Deck'),
       format,
-      legendId: selectedLegendId,
+      legendId: selectedLegendIds[0] ?? null,
+      legendIds: selectedLegendIds,
       championId: selectedChampionId,
       main: skipRecommendations ? [] : toEntries(mainQtyMap),
       runes: skipRecommendations ? [] : toEntries(runeQtyMap),
@@ -526,21 +544,29 @@ export const CreateDeckDialog: React.FC<{
             <nav className="wizard-stepper" aria-label="Deck creation steps">
               <button
                 type="button"
-                className={`wizard-step ${step === 1 ? 'is-active' : ''} ${selectedLegend ? 'is-done' : ''}`}
+                className={`wizard-step ${step === 1 ? 'is-active' : ''} ${selectedLegends.length > 0 ? 'is-done' : ''}`}
                 onClick={() => setStep(1)}
               >
-                <span className="wizard-step__num">{selectedLegend && step > 1 ? '✓' : '1'}</span>
+                <span className="wizard-step__num">{selectedLegends.length > 0 && step > 1 ? '✓' : '1'}</span>
                 <span className="wizard-step__text">
                   <strong>{t(locale, 'wizardStep1Title')}</strong>
-                  <small>{selectedLegend ? getCanonicalName(selectedLegend.name) : t(locale, 'wizardStep1Sub')}</small>
+                  <small>
+                    {selectedLegends.length === 1
+                      ? getCanonicalName(selectedLegends[0].name)
+                      : selectedLegends.length > 1
+                        ? zh
+                          ? `已選 ${selectedLegends.length} 位 Legend`
+                          : `${selectedLegends.length} Legends selected`
+                        : t(locale, 'wizardStep1Sub')}
+                  </small>
                 </span>
               </button>
 
               <button
                 type="button"
                 className={`wizard-step ${step === 2 ? 'is-active' : ''} ${selectedChampion ? 'is-done' : ''}`}
-                disabled={!selectedLegend}
-                onClick={() => selectedLegend && setStep(2)}
+                disabled={selectedLegends.length === 0}
+                onClick={() => selectedLegends.length > 0 && setStep(2)}
               >
                 <span className="wizard-step__num">{selectedChampion && step > 2 ? '✓' : '2'}</span>
                 <span className="wizard-step__text">
@@ -552,8 +578,8 @@ export const CreateDeckDialog: React.FC<{
               <button
                 type="button"
                 className={`wizard-step ${step === 3 ? 'is-active' : ''}`}
-                disabled={!selectedLegend}
-                onClick={() => selectedLegend && handleAdvanceToStep3()}
+                disabled={selectedLegends.length === 0}
+                onClick={() => selectedLegends.length > 0 && handleAdvanceToStep3()}
               >
                 <span className="wizard-step__num">3</span>
                 <span className="wizard-step__text">
@@ -604,16 +630,45 @@ export const CreateDeckDialog: React.FC<{
                   </div>
                 </div>
 
+                {selectedLegends.length > 0 && (
+                  <div className="wizard-selected-legends">
+                    <span className="wizard-selected-legends__label">
+                      {zh
+                        ? `已選 Legend (${selectedLegends.length}，可多選)：`
+                        : `Selected Legends (${selectedLegends.length}, multi-select):`}
+                    </span>
+                    <div className="wizard-selected-legends__chips">
+                      {selectedLegends.map((leg, idx) => (
+                        <span key={leg.id} className="anchor-chip anchor-chip--removable">
+                          {idx === 0 && selectedLegends.length > 1 && (
+                            <span className="anchor-chip__badge">{zh ? '主' : '1st'}</span>
+                          )}
+                          <span>{getCanonicalName(leg.name)}</span>
+                          <button
+                            type="button"
+                            className="anchor-chip__remove"
+                            aria-label={`Remove ${leg.name}`}
+                            onClick={() => handleToggleLegend(leg)}
+                          >
+                            <X size={11} />
+                          </button>
+                        </span>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
                 <div className="wizard-split-grid">
                   <div className="wizard-legend-grid">
                     {legends.map((leg) => {
-                      const active = selectedLegendId === leg.id;
+                      const active = selectedLegendIds.includes(leg.id);
                       return (
                         <button
                           key={leg.id}
                           type="button"
+                          aria-pressed={active}
                           className={`legend-card-tile ${active ? 'is-selected' : ''}`}
-                          onClick={() => handleSelectLegend(leg)}
+                          onClick={() => handleToggleLegend(leg)}
                           onMouseEnter={() => setInspectedCard(leg)}
                         >
                           {leg.imageUrl && <img src={leg.imageUrl} alt={leg.name} loading="lazy" />}
@@ -625,6 +680,11 @@ export const CreateDeckDialog: React.FC<{
                               ))}
                             </div>
                           </div>
+                          {active && (
+                            <span className="legend-card-tile__check" aria-hidden="true">
+                              <Check size={12} />
+                            </span>
+                          )}
                         </button>
                       );
                     })}
@@ -681,7 +741,7 @@ export const CreateDeckDialog: React.FC<{
                     <button
                       type="button"
                       className="btn btn--primary"
-                      disabled={!selectedLegend}
+                      disabled={selectedLegends.length === 0}
                       onClick={handleAdvanceToStep2}
                     >
                       <span>{t(locale, 'wizardNextChampion')}</span>
@@ -693,24 +753,40 @@ export const CreateDeckDialog: React.FC<{
             )}
 
             {/* STEP 2: GUIDED CHAMPION SELECTION */}
-            {step === 2 && selectedLegend && (
+            {step === 2 && selectedLegends.length > 0 && (
               <div className="wizard-body">
                 <div className="wizard-anchor-banner">
-                  {selectedLegend.imageUrl && (
-                    <img src={selectedLegend.imageUrl} alt={selectedLegend.name} />
+                  {selectedLegends[0].imageUrl && (
+                    <img src={selectedLegends[0].imageUrl} alt={selectedLegends[0].name} />
                   )}
                   <div className="wizard-anchor-banner__info">
                     <div className="wizard-anchor-banner__eyebrow">
-                      {zh ? '已選擇 Legend' : 'Selected Legend'}
+                      {zh
+                        ? `已選擇 Legend (${selectedLegends.length})`
+                        : `Selected Legend${selectedLegends.length > 1 ? 's' : ''} (${selectedLegends.length})`}
                     </div>
                     <div className="wizard-anchor-banner__title">
-                      <strong>{selectedLegend.name}</strong>
-                      {selectedLegend.domains.map((d) => (
+                      <strong>
+                        {selectedLegends.map((l) => getCanonicalName(l.name)).join(' / ')}
+                      </strong>
+                      {Array.from(
+                        new Set(
+                          selectedLegends.flatMap((l) => l.domains.filter((d) => d !== 'Colorless'))
+                        )
+                      ).map((d) => (
                         <DomainPip key={d} domain={d} size="sm" showLabel locale={locale} />
                       ))}
                     </div>
                     <div className="wizard-anchor-banner__rules">
-                      <RiftRulesText text={selectedLegend.text} />
+                      {selectedLegends.length === 1 ? (
+                        <RiftRulesText text={selectedLegends[0].text} />
+                      ) : (
+                        <span>
+                          {zh
+                            ? `已整合 ${selectedLegends.length} 位 Legend 的領域與推薦池（第一位為主 Legend，其餘會加入考慮區方便切換）。`
+                            : `Combined domains & recommendations from ${selectedLegends.length} Legends (first is primary; others saved to Considering).`}
+                        </span>
+                      )}
                     </div>
                   </div>
                 </div>
@@ -719,8 +795,8 @@ export const CreateDeckDialog: React.FC<{
                   <div>
                     <h2 className="wizard-section-title">
                       {zh
-                        ? `推薦搭配的 Chosen Champion（對應 ${selectedLegend.tags.join(' / ')}）`
-                        : `Recommended Champions for ${selectedLegend.tags.join(' / ')}`}
+                        ? `推薦搭配的 Chosen Champion（對應 ${Array.from(new Set(selectedLegends.flatMap((l) => l.tags))).join(' / ')}）`
+                        : `Recommended Champions for ${Array.from(new Set(selectedLegends.flatMap((l) => l.tags))).join(' / ')}`}
                     </h2>
                     <p className="muted-text">{t(locale, 'wizardChampionGuide')}</p>
                   </div>
@@ -887,11 +963,12 @@ export const CreateDeckDialog: React.FC<{
               <div className="wizard-body">
                 <div className="wizard-rec-summary">
                   <div className="wizard-rec-summary__anchors">
-                    {selectedLegend && (
-                      <span className="anchor-chip">
-                        <strong>Legend:</strong> {getCanonicalName(selectedLegend.name)}
+                    {selectedLegends.map((leg, idx) => (
+                      <span key={leg.id} className="anchor-chip">
+                        <strong>{idx === 0 ? 'Legend:' : 'Alt Legend:'}</strong>{' '}
+                        {getCanonicalName(leg.name)}
                       </span>
-                    )}
+                    ))}
                     {selectedChampion && (
                       <span className="anchor-chip">
                         <strong>Champion:</strong> {getCanonicalName(selectedChampion.name)}
@@ -1111,8 +1188,8 @@ export const CreateDeckDialog: React.FC<{
                       <Check size={15} />
                       <span>
                         {zh
-                          ? `建立牌組 (${totalMainSelected + totalRunesSelected + totalBfsSelected + (selectedLegend ? 1 : 0) + (selectedChampion ? 1 : 0)} 張)`
-                          : `Create Deck (${totalMainSelected + totalRunesSelected + totalBfsSelected + (selectedLegend ? 1 : 0) + (selectedChampion ? 1 : 0)} cards)`}
+                          ? `建立牌組 (${totalMainSelected + totalRunesSelected + totalBfsSelected + (selectedLegends.length > 0 ? 1 : 0) + (selectedChampion ? 1 : 0)} 張)`
+                          : `Create Deck (${totalMainSelected + totalRunesSelected + totalBfsSelected + (selectedLegends.length > 0 ? 1 : 0) + (selectedChampion ? 1 : 0)} cards)`}
                       </span>
                     </button>
                   </div>
