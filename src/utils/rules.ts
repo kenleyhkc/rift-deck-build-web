@@ -19,10 +19,11 @@ const SET_PRIORITY: Record<string, number> = {
   SFD: 2,
   UNL: 3,
   VEN: 4,
-  OGS: 5,
-  OPP: 6,
-  PR: 7,
-  JDG: 8,
+  RAD: 5,
+  OGS: 6,
+  OPP: 7,
+  PR: 8,
+  JDG: 9,
 };
 
 export function getCanonicalName(name: string): string {

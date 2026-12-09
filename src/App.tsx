@@ -480,7 +480,7 @@ export function App() {
     return (
       <div className="loading-screen">
         <div className="loading-spinner" />
-        <p>Loading Riftbound card database (1,451 cards)...</p>
+        <p>Loading Riftbound card database...</p>
       </div>
     );
   }
