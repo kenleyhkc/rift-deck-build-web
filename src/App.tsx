@@ -8,6 +8,8 @@ import {
   FileCode2,
   FolderOpen,
   Globe,
+  LogIn,
+  LogOut,
   Monitor,
   Moon,
   Play,
@@ -28,7 +30,6 @@ import {
   SortByOption,
   ViewMode,
 } from './types/riftbound';
-import { SAMPLE_DECKS } from './data/sampleDecks';
 import {
   getDeckDomainIdentity,
   getPrimaryPrintingScore,
@@ -48,46 +49,41 @@ import {
   CardBrowserDialog,
   CreateDeckDialog,
   CreateDeckResult,
-  MyDecksDialog,
   SyntaxHelpDialog,
   TagEditorDialog,
 } from './components/DeckModals';
+import { MyDecksView, isSampleDeck } from './components/MyDecksView';
+import { AuthDialog } from './components/AuthDialog';
+import {
+  AuthUser,
+  getCurrentUser,
+  loadActiveDeckIdForUser,
+  loadDecksForUser,
+  logoutUser,
+  saveActiveDeckIdForUser,
+  saveDecksForUser,
+} from './utils/auth';
 
-const STORAGE_DECKS_KEY = 'riftfield-decks-v1';
-const STORAGE_ACTIVE_KEY = 'riftfield-active-deck-v1';
 const STORAGE_LOCALE_KEY = 'riftfield-locale-v1';
 const STORAGE_THEME_KEY = 'riftfield-color-scheme';
 
 type ThemePref = 'system' | 'light' | 'dark';
 type ActiveTab = 'decklist' | 'stats' | 'primer' | 'playtest';
-
-function loadStoredDecks(): Deck[] {
-  try {
-    const raw = localStorage.getItem(STORAGE_DECKS_KEY);
-    if (raw) {
-      const parsed = JSON.parse(raw);
-      if (Array.isArray(parsed) && parsed.length > 0) return parsed;
-    }
-  } catch {
-    // ignore storage errors
-  }
-  return SAMPLE_DECKS;
-}
+type PageView = 'builder' | 'my-decks';
 
 export function App() {
   const [cards, setCards] = useState<RiftCard[]>([]);
   const [loadingCards, setLoadingCards] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
 
-  const [decks, setDecks] = useState<Deck[]>(loadStoredDecks);
+  const [currentUser, setCurrentUser] = useState<AuthUser | null>(getCurrentUser);
+  const [decks, setDecks] = useState<Deck[]>(() =>
+    loadDecksForUser(getCurrentUser()?.id ?? null)
+  );
   const [activeDeckId, setActiveDeckId] = useState<string>(() => {
-    try {
-      const saved = localStorage.getItem(STORAGE_ACTIVE_KEY);
-      if (saved) return saved;
-    } catch {
-      // ignore
-    }
-    return SAMPLE_DECKS[0].id;
+    const uid = getCurrentUser()?.id ?? null;
+    const initialDecks = loadDecksForUser(uid);
+    return loadActiveDeckIdForUser(uid, initialDecks);
   });
 
   const [locale, setLocale] = useState<Locale>(() => {
@@ -110,6 +106,7 @@ export function App() {
     return 'system';
   });
 
+  const [pageView, setPageView] = useState<PageView>('builder');
   const [activeTab, setActiveTab] = useState<ActiveTab>('decklist');
   const [viewMode, setViewMode] = useState<ViewMode>('text');
   const [groupBy, setGroupBy] = useState<GroupByOption>('type');
@@ -125,7 +122,7 @@ export function App() {
 
   // Modals & Popovers
   const [showCreateModal, setShowCreateModal] = useState(false);
-  const [showDecksModal, setShowDecksModal] = useState(false);
+  const [showAuthModal, setShowAuthModal] = useState(false);
   const [showBulkModal, setShowBulkModal] = useState(false);
   const [showSyntaxModal, setShowSyntaxModal] = useState(false);
   const [showLegalityDetails, setShowLegalityDetails] = useState(false);
@@ -168,20 +165,12 @@ export function App() {
 
   // Persist decks, locale, theme
   useEffect(() => {
-    try {
-      localStorage.setItem(STORAGE_DECKS_KEY, JSON.stringify(decks));
-    } catch {
-      // ignore
-    }
-  }, [decks]);
+    saveDecksForUser(currentUser?.id ?? null, decks);
+  }, [decks, currentUser]);
 
   useEffect(() => {
-    try {
-      localStorage.setItem(STORAGE_ACTIVE_KEY, activeDeckId);
-    } catch {
-      // ignore
-    }
-  }, [activeDeckId]);
+    saveActiveDeckIdForUser(currentUser?.id ?? null, activeDeckId);
+  }, [activeDeckId, currentUser]);
 
   useEffect(() => {
     try {
@@ -433,6 +422,7 @@ export function App() {
     setDecks((prev) => [newDeck, ...prev]);
     setActiveDeckId(newDeck.id);
     setActiveTab('decklist');
+    setPageView('builder');
 
     const previewTarget =
       (legendId && cardMap.get(legendId)) ||
@@ -449,6 +439,74 @@ export function App() {
     showToast(locale === 'zh-Hant' ? `已建立「${newDeck.name}」` : `Created "${newDeck.name}"`);
   };
 
+  const handleOpenDeck = (id: string) => {
+    const target = decks.find((d) => d.id === id);
+    setActiveDeckId(id);
+    setPageView('builder');
+    setActiveTab('decklist');
+    if (target) {
+      const previewTarget =
+        (target.legendId && cardMap.get(target.legendId)) ||
+        (target.championId && cardMap.get(target.championId)) ||
+        null;
+      setPreviewState(
+        previewTarget
+          ? {
+              card: previewTarget,
+              zone: target.legendId ? 'legend' : 'champion',
+              qty: 1,
+            }
+          : { card: null }
+      );
+    }
+  };
+
+  const userCreatedDeckCount = useMemo(
+    () => decks.filter((d) => !isSampleDeck(d)).length,
+    [decks]
+  );
+
+  const handleAuthSuccess = (
+    user: AuthUser,
+    opts: { importGuestDecks: boolean; mode: 'login' | 'register' }
+  ) => {
+    let nextDecks = loadDecksForUser(user.id);
+    if (opts.importGuestDecks && !currentUser) {
+      const guestCreated = decks.filter((d) => !isSampleDeck(d));
+      if (guestCreated.length > 0) {
+        const existingIds = new Set(nextDecks.map((d) => d.id));
+        const toAdd = guestCreated.filter((d) => !existingIds.has(d.id));
+        nextDecks = [...toAdd, ...nextDecks];
+        saveDecksForUser(user.id, nextDecks);
+      }
+    }
+    const nextActiveId = loadActiveDeckIdForUser(user.id, nextDecks);
+    setCurrentUser(user);
+    setDecks(nextDecks);
+    setActiveDeckId(nextActiveId);
+    setPreviewState({ card: null });
+    showToast(
+      locale === 'zh-Hant'
+        ? opts.mode === 'register'
+          ? `歡迎加入，${user.displayName}！`
+          : `已登入為 ${user.displayName}`
+        : opts.mode === 'register'
+          ? `Welcome, ${user.displayName}!`
+          : `Signed in as ${user.displayName}`
+    );
+  };
+
+  const handleLogout = () => {
+    logoutUser();
+    const guestDecks = loadDecksForUser(null);
+    const guestActive = loadActiveDeckIdForUser(null, guestDecks);
+    setCurrentUser(null);
+    setDecks(guestDecks);
+    setActiveDeckId(guestActive);
+    setPreviewState({ card: null });
+    showToast(locale === 'zh-Hant' ? '已登出，切換回訪客模式' : 'Signed out (Guest mode)');
+  };
+
   const handleDuplicateDeck = (id: string) => {
     const src = decks.find((d) => d.id === id);
     if (!src) return;
@@ -462,6 +520,9 @@ export function App() {
     };
     setDecks((prev) => [copy, ...prev]);
     setActiveDeckId(copy.id);
+    showToast(
+      locale === 'zh-Hant' ? `已複製「${copy.name}」` : `Duplicated "${copy.name}"`
+    );
   };
 
   const handleDeleteDeck = (id: string) => {
@@ -511,12 +572,15 @@ export function App() {
 
             <button
               type="button"
-              className="btn btn--ghost btn--sm"
-              onClick={() => setShowDecksModal(true)}
+              className={`btn btn--ghost btn--sm ${pageView === 'my-decks' ? 'is-nav-active' : ''}`}
+              aria-current={pageView === 'my-decks' ? 'page' : undefined}
+              onClick={() =>
+                setPageView((v) => (v === 'my-decks' ? 'builder' : 'my-decks'))
+              }
             >
               <FolderOpen size={15} />
               <span>
-                {t(locale, 'myDecks')} ({decks.length})
+                {t(locale, 'myDecks')} ({userCreatedDeckCount})
               </span>
             </button>
 
@@ -542,6 +606,40 @@ export function App() {
           </div>
 
           <div className="top-nav__right">
+            {currentUser ? (
+              <div className="nav-user-group">
+                <button
+                  type="button"
+                  className="nav-user-chip"
+                  onClick={() => setPageView('my-decks')}
+                  title={`@${currentUser.username}`}
+                >
+                  <span className="nav-user-chip__avatar">
+                    {currentUser.displayName.slice(0, 1).toUpperCase()}
+                  </span>
+                  <span className="nav-user-chip__name">{currentUser.displayName}</span>
+                </button>
+                <button
+                  type="button"
+                  className="btn btn--ghost btn--sm"
+                  onClick={handleLogout}
+                  title={t(locale, 'authLogout')}
+                >
+                  <LogOut size={15} />
+                  <span>{t(locale, 'authLogout')}</span>
+                </button>
+              </div>
+            ) : (
+              <button
+                type="button"
+                className="btn btn--secondary btn--sm"
+                onClick={() => setShowAuthModal(true)}
+              >
+                <LogIn size={15} />
+                <span>{t(locale, 'authLoginRegister')}</span>
+              </button>
+            )}
+
             <button
               type="button"
               className="btn btn--ghost btn--sm"
@@ -577,6 +675,31 @@ export function App() {
         </div>
       </header>
 
+      {pageView === 'my-decks' ? (
+        <MyDecksView
+          decks={decks}
+          activeDeckId={activeDeck?.id ?? ''}
+          cardMap={cardMap}
+          locale={locale}
+          currentUser={currentUser}
+          onOpenAuth={() => setShowAuthModal(true)}
+          onOpenDeck={handleOpenDeck}
+          onDuplicateDeck={handleDuplicateDeck}
+          onDeleteDeck={handleDeleteDeck}
+          onNewDeck={() => setShowCreateModal(true)}
+          onBackToBuilder={() => setPageView('builder')}
+          onUpdateEnvTags={(id, tags) =>
+            setDecks((prev) =>
+              prev.map((d) =>
+                d.id === id
+                  ? { ...d, envTags: tags, updatedAt: new Date().toISOString() }
+                  : d
+              )
+            )
+          }
+        />
+      ) : (
+        <>
       {/* Moxfield-style Deck Header Banner */}
       {activeDeck && (
         <section className="deck-banner">
@@ -881,8 +1004,18 @@ export function App() {
           )}
         </main>
       )}
+        </>
+      )}
 
       {/* Dialogs */}
+      <AuthDialog
+        open={showAuthModal}
+        onClose={() => setShowAuthModal(false)}
+        locale={locale}
+        guestCreatedDeckCount={currentUser ? 0 : userCreatedDeckCount}
+        onAuthSuccess={handleAuthSuccess}
+      />
+
       <CreateDeckDialog
         open={showCreateModal}
         onClose={() => setShowCreateModal(false)}
@@ -893,28 +1026,6 @@ export function App() {
 
       {activeDeck && (
         <>
-          <MyDecksDialog
-            open={showDecksModal}
-            onClose={() => setShowDecksModal(false)}
-            decks={decks}
-            activeDeckId={activeDeck.id}
-            cardMap={cardMap}
-            locale={locale}
-            onSelectDeck={(id) => setActiveDeckId(id)}
-            onDuplicateDeck={handleDuplicateDeck}
-            onDeleteDeck={handleDeleteDeck}
-            onNewDeck={() => setShowCreateModal(true)}
-            onUpdateEnvTags={(id, tags) =>
-              setDecks((prev) =>
-                prev.map((d) =>
-                  d.id === id
-                    ? { ...d, envTags: tags, updatedAt: new Date().toISOString() }
-                    : d
-                )
-              )
-            }
-          />
-
           <BulkEditDialog
             open={showBulkModal}
             onClose={() => setShowBulkModal(false)}
