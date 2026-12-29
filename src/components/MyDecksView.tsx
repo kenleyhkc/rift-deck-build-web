@@ -4,6 +4,7 @@ import {
   Check,
   Clock,
   CopyPlus,
+  Download,
   FolderOpen,
   Layers,
   LogIn,
@@ -39,6 +40,7 @@ interface MyDecksViewProps {
   currentUser: AuthUser | null;
   onOpenAuth: () => void;
   onOpenDeck: (id: string) => void;
+  onExportDeck: (id: string) => void;
   onDuplicateDeck: (id: string) => void;
   onDeleteDeck: (id: string) => void;
   onNewDeck: () => void;
@@ -68,6 +70,7 @@ export const MyDecksView: React.FC<MyDecksViewProps> = ({
   currentUser,
   onOpenAuth,
   onOpenDeck,
+  onExportDeck,
   onDuplicateDeck,
   onDeleteDeck,
   onNewDeck,
@@ -459,6 +462,14 @@ export const MyDecksView: React.FC<MyDecksViewProps> = ({
                         }}
                       >
                         <TagIcon size={14} />
+                      </button>
+                      <button
+                        type="button"
+                        className="btn-icon"
+                        title={t(locale, 'exportDeck')}
+                        onClick={() => onExportDeck(d.id)}
+                      >
+                        <Download size={14} />
                       </button>
                       <button
                         type="button"

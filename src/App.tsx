@@ -5,6 +5,7 @@ import {
   CheckCircle2,
   Compass,
   CopyPlus,
+  Download,
   FileCode2,
   FolderOpen,
   Globe,
@@ -49,6 +50,7 @@ import {
   CardBrowserDialog,
   CreateDeckDialog,
   CreateDeckResult,
+  ExportDeckDialog,
   SyntaxHelpDialog,
   TagEditorDialog,
 } from './components/DeckModals';
@@ -124,6 +126,7 @@ export function App() {
   const [showCreateModal, setShowCreateModal] = useState(false);
   const [showAuthModal, setShowAuthModal] = useState(false);
   const [showBulkModal, setShowBulkModal] = useState(false);
+  const [exportDeckId, setExportDeckId] = useState<string | null>(null);
   const [showSyntaxModal, setShowSyntaxModal] = useState(false);
   const [showLegalityDetails, setShowLegalityDetails] = useState(false);
   const [browserConfig, setBrowserConfig] = useState<{
@@ -684,6 +687,7 @@ export function App() {
           currentUser={currentUser}
           onOpenAuth={() => setShowAuthModal(true)}
           onOpenDeck={handleOpenDeck}
+          onExportDeck={(id) => setExportDeckId(id)}
           onDuplicateDeck={handleDuplicateDeck}
           onDeleteDeck={handleDeleteDeck}
           onNewDeck={() => setShowCreateModal(true)}
@@ -793,6 +797,14 @@ export function App() {
               </div>
 
               <div className="deck-banner__actions">
+                <button
+                  type="button"
+                  className="btn btn--secondary btn--sm"
+                  onClick={() => setExportDeckId(activeDeck.id)}
+                >
+                  <Download size={15} />
+                  <span>{t(locale, 'exportDeck')}</span>
+                </button>
                 <button
                   type="button"
                   className="btn btn--secondary btn--sm"
@@ -1023,6 +1035,24 @@ export function App() {
         locale={locale}
         onCreate={handleCreateDeck}
       />
+
+      {(() => {
+        const exportTarget = exportDeckId
+          ? decks.find((d) => d.id === exportDeckId) ?? null
+          : null;
+        return (
+          exportTarget && (
+            <ExportDeckDialog
+              open={Boolean(exportTarget)}
+              onClose={() => setExportDeckId(null)}
+              deck={exportTarget}
+              cardMap={cardMap}
+              locale={locale}
+              onCopied={(msg) => showToast(msg)}
+            />
+          )
+        );
+      })()}
 
       {activeDeck && (
         <>

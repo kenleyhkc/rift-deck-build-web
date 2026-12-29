@@ -435,54 +435,249 @@ export function groupResolvedItems(
 }
 
 export function exportDeckAsText(deck: Deck, cardMap: Map<string, RiftCard>): string {
+  return formatDeckExport(deck, cardMap, 'standard', {
+    includeSetId: false,
+    includeSideboard: true,
+    includeConsidering: true,
+    includePrimer: false,
+  });
+}
+
+export type ExportFormat = 'standard' | 'plain' | 'markdown' | 'csv' | 'json';
+
+export interface ExportOptions {
+  includeSetId: boolean;
+  includeSideboard: boolean;
+  includeConsidering: boolean;
+  includePrimer: boolean;
+}
+
+function formatCardLine(
+  qty: number,
+  card: RiftCard,
+  includeSetId: boolean
+): string {
+  return includeSetId ? `${qty} ${card.name} [${card.setId}]` : `${qty} ${card.name}`;
+}
+
+function csvEscape(value: string | number | null | undefined): string {
+  const s = value === null || value === undefined ? '' : String(value);
+  if (/[",\n\r]/.test(s)) {
+    return `"${s.replace(/"/g, '""')}"`;
+  }
+  return s;
+}
+
+export function formatDeckExport(
+  deck: Deck,
+  cardMap: Map<string, RiftCard>,
+  format: ExportFormat,
+  options: ExportOptions
+): string {
+  if (format === 'json') {
+    const payload = {
+      ...deck,
+      sideboard: options.includeSideboard ? deck.sideboard : [],
+      considering: options.includeConsidering ? deck.considering : [],
+      primer: options.includePrimer ? deck.primer : '',
+    };
+    return JSON.stringify(payload, null, 2);
+  }
+
+  if (format === 'csv') {
+    const rows: string[] = [
+      'Zone,Qty,Name,Type,Supertype,Domains,Energy,Power,Might,Rarity,Set,RiftboundId,CustomTag',
+    ];
+    const pushRow = (zone: string, qty: number, card: RiftCard, tag?: string) => {
+      rows.push(
+        [
+          zone,
+          qty,
+          card.name,
+          card.type,
+          card.supertype ?? '',
+          card.domains.join('/'),
+          card.energy ?? '',
+          card.power ?? '',
+          card.might ?? '',
+          card.rarity ?? '',
+          card.setId,
+          card.riftboundId,
+          tag ?? '',
+        ]
+          .map(csvEscape)
+          .join(',')
+      );
+    };
+
+    if (deck.legendId) {
+      const c = cardMap.get(deck.legendId);
+      if (c) pushRow('Legend', 1, c);
+    }
+    if (deck.championId) {
+      const c = cardMap.get(deck.championId);
+      if (c) pushRow('Chosen Champion', 1, c);
+    }
+    for (const e of deck.main) {
+      const c = cardMap.get(e.cardId);
+      if (c) pushRow('Main Deck', e.qty, c, e.customTag);
+    }
+    for (const e of deck.runes) {
+      const c = cardMap.get(e.cardId);
+      if (c) pushRow('Rune Deck', e.qty, c);
+    }
+    for (const e of deck.battlefields) {
+      const c = cardMap.get(e.cardId);
+      if (c) pushRow('Battlefields', e.qty, c);
+    }
+    if (options.includeSideboard) {
+      for (const e of deck.sideboard) {
+        const c = cardMap.get(e.cardId);
+        if (c) pushRow('Sideboard', e.qty, c, e.customTag);
+      }
+    }
+    if (options.includeConsidering) {
+      for (const e of deck.considering) {
+        const c = cardMap.get(e.cardId);
+        if (c) pushRow('Considering', e.qty, c, e.customTag);
+      }
+    }
+    return rows.join('\n');
+  }
+
+  if (format === 'markdown') {
+    const lines: string[] = [];
+    const doms = getDeckDomainIdentity(deck, cardMap);
+    const champ = deck.championId ? cardMap.get(deck.championId) : undefined;
+    const totalMain = sumQty(deck.main) + (champ ? 1 : 0);
+
+    lines.push(`# ${deck.name}`);
+    lines.push(
+      `> **Format:** ${deck.format}${doms.length > 0 ? ` · **Domains:** ${doms.join(' / ')}` : ''} · **Main:** ${totalMain}/40 · **Runes:** ${sumQty(deck.runes)}/12 · **Battlefields:** ${sumQty(deck.battlefields)}/3`
+    );
+    lines.push('');
+
+    if (deck.legendId) {
+      const c = cardMap.get(deck.legendId);
+      if (c) lines.push(`### Legend`, `- ${formatCardLine(1, c, options.includeSetId)}`, '');
+    }
+    if (champ) {
+      lines.push(`### Chosen Champion`, `- ${formatCardLine(1, champ, options.includeSetId)}`, '');
+    }
+    if (deck.main.length > 0) {
+      const byType = new Map<string, { card: RiftCard; qty: number }[]>();
+      for (const e of deck.main) {
+        const c = cardMap.get(e.cardId);
+        if (!c) continue;
+        const grp = c.supertype === 'Signature' ? `Signature ${c.type}` : c.type;
+        if (!byType.has(grp)) byType.set(grp, []);
+        byType.get(grp)!.push({ card: c, qty: e.qty });
+      }
+      lines.push(`### Main Deck (${sumQty(deck.main)})`);
+      for (const [grp, items] of byType.entries()) {
+        const grpTotal = items.reduce((s, x) => s + x.qty, 0);
+        lines.push(`**${grp} (${grpTotal})**`);
+        for (const it of items.sort((a, b) => a.card.name.localeCompare(b.card.name))) {
+          lines.push(`- ${formatCardLine(it.qty, it.card, options.includeSetId)}`);
+        }
+        lines.push('');
+      }
+    }
+    if (deck.runes.length > 0) {
+      lines.push(`### Rune Deck (${sumQty(deck.runes)})`);
+      for (const e of deck.runes) {
+        const c = cardMap.get(e.cardId);
+        if (c) lines.push(`- ${formatCardLine(e.qty, c, options.includeSetId)}`);
+      }
+      lines.push('');
+    }
+    if (deck.battlefields.length > 0) {
+      lines.push(`### Battlefields (${sumQty(deck.battlefields)})`);
+      for (const e of deck.battlefields) {
+        const c = cardMap.get(e.cardId);
+        if (c) lines.push(`- ${formatCardLine(e.qty, c, options.includeSetId)}`);
+      }
+      lines.push('');
+    }
+    if (options.includeSideboard && deck.sideboard.length > 0) {
+      lines.push(`### Sideboard (${sumQty(deck.sideboard)})`);
+      for (const e of deck.sideboard) {
+        const c = cardMap.get(e.cardId);
+        if (c) lines.push(`- ${formatCardLine(e.qty, c, options.includeSetId)}`);
+      }
+      lines.push('');
+    }
+    if (options.includeConsidering && deck.considering.length > 0) {
+      lines.push(`### Considering (${sumQty(deck.considering)})`);
+      for (const e of deck.considering) {
+        const c = cardMap.get(e.cardId);
+        if (c) lines.push(`- ${formatCardLine(e.qty, c, options.includeSetId)}`);
+      }
+      lines.push('');
+    }
+    if (options.includePrimer && deck.primer.trim()) {
+      lines.push(`---`, '', deck.primer.trim());
+    }
+    return lines.join('\n').trim();
+  }
+
+  const isPlain = format === 'plain';
   const lines: string[] = [];
+
   if (deck.legendId) {
     const c = cardMap.get(deck.legendId);
-    if (c) lines.push(`// Legend`, `1 ${c.name}`, '');
+    if (c) {
+      if (!isPlain) lines.push(`// Legend`);
+      lines.push(formatCardLine(1, c, options.includeSetId), '');
+    }
   }
   if (deck.championId) {
     const c = cardMap.get(deck.championId);
-    if (c) lines.push(`// Chosen Champion`, `1 ${c.name}`, '');
+    if (c) {
+      if (!isPlain) lines.push(`// Chosen Champion`);
+      lines.push(formatCardLine(1, c, options.includeSetId), '');
+    }
   }
   if (deck.main.length > 0) {
-    lines.push(`// Main Deck (${sumQty(deck.main)})`);
+    if (!isPlain) lines.push(`// Main Deck (${sumQty(deck.main)})`);
     for (const e of deck.main) {
       const c = cardMap.get(e.cardId);
-      if (c) lines.push(`${e.qty} ${c.name}`);
+      if (c) lines.push(formatCardLine(e.qty, c, options.includeSetId));
     }
     lines.push('');
   }
   if (deck.runes.length > 0) {
-    lines.push(`// Rune Deck (${sumQty(deck.runes)})`);
+    if (!isPlain) lines.push(`// Rune Deck (${sumQty(deck.runes)})`);
     for (const e of deck.runes) {
       const c = cardMap.get(e.cardId);
-      if (c) lines.push(`${e.qty} ${c.name}`);
+      if (c) lines.push(formatCardLine(e.qty, c, options.includeSetId));
     }
     lines.push('');
   }
   if (deck.battlefields.length > 0) {
-    lines.push(`// Battlefields (${sumQty(deck.battlefields)})`);
+    if (!isPlain) lines.push(`// Battlefields (${sumQty(deck.battlefields)})`);
     for (const e of deck.battlefields) {
       const c = cardMap.get(e.cardId);
-      if (c) lines.push(`${e.qty} ${c.name}`);
+      if (c) lines.push(formatCardLine(e.qty, c, options.includeSetId));
     }
     lines.push('');
   }
-  if (deck.sideboard.length > 0) {
-    lines.push(`// Sideboard (${sumQty(deck.sideboard)})`);
+  if (options.includeSideboard && deck.sideboard.length > 0) {
+    lines.push(isPlain ? `Sideboard:` : `// Sideboard (${sumQty(deck.sideboard)})`);
     for (const e of deck.sideboard) {
       const c = cardMap.get(e.cardId);
-      if (c) lines.push(`${e.qty} ${c.name}`);
+      if (c) lines.push(formatCardLine(e.qty, c, options.includeSetId));
     }
     lines.push('');
   }
-  if (deck.considering.length > 0) {
-    lines.push(`// Considering (${sumQty(deck.considering)})`);
+  if (options.includeConsidering && deck.considering.length > 0) {
+    lines.push(isPlain ? `Considering:` : `// Considering (${sumQty(deck.considering)})`);
     for (const e of deck.considering) {
       const c = cardMap.get(e.cardId);
-      if (c) lines.push(`${e.qty} ${c.name}`);
+      if (c) lines.push(formatCardLine(e.qty, c, options.includeSetId));
     }
   }
+
   return lines.join('\n').trim();
 }
 

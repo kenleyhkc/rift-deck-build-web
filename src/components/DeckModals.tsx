@@ -13,6 +13,8 @@ import {
   cardMatchesDomains,
   deduplicateCanonicalCards,
   exportDeckAsText,
+  ExportFormat,
+  formatDeckExport,
   getDeckDomainIdentity,
   parseDecklistText,
   validateDeck,
@@ -368,6 +370,175 @@ export const BulkEditDialog: React.FC<{
             }}
           >
             {t(locale, 'save')}
+          </button>
+        </div>
+      </div>
+    </NativeDialog>
+  );
+};
+
+/* ---------- Export Deck List Dialog ---------- */
+export const ExportDeckDialog: React.FC<{
+  open: boolean;
+  onClose: () => void;
+  deck: Deck;
+  cardMap: Map<string, RiftCard>;
+  locale: Locale;
+  onCopied?: (msg: string) => void;
+}> = ({ open, onClose, deck, cardMap, locale, onCopied }) => {
+  const [format, setFormat] = useState<ExportFormat>('standard');
+  const [includeSetId, setIncludeSetId] = useState(false);
+  const [includeSideboard, setIncludeSideboard] = useState(true);
+  const [includeConsidering, setIncludeConsidering] = useState(false);
+  const [includePrimer, setIncludePrimer] = useState(false);
+  const [copied, setCopied] = useState(false);
+
+  React.useEffect(() => {
+    if (open) setCopied(false);
+  }, [open, format, includeSetId, includeSideboard, includeConsidering, includePrimer]);
+
+  const output = useMemo(
+    () =>
+      formatDeckExport(deck, cardMap, format, {
+        includeSetId,
+        includeSideboard,
+        includeConsidering,
+        includePrimer,
+      }),
+    [deck, cardMap, format, includeSetId, includeSideboard, includeConsidering, includePrimer]
+  );
+
+  const fileExtension =
+    format === 'json'
+      ? 'json'
+      : format === 'csv'
+        ? 'csv'
+        : format === 'markdown'
+          ? 'md'
+          : 'txt';
+
+  const mimeType =
+    format === 'json'
+      ? 'application/json'
+      : format === 'csv'
+        ? 'text/csv;charset=utf-8'
+        : format === 'markdown'
+          ? 'text/markdown;charset=utf-8'
+          : 'text/plain;charset=utf-8';
+
+  const handleCopy = async () => {
+    await navigator.clipboard.writeText(output);
+    setCopied(true);
+    onCopied?.(t(locale, 'copied'));
+    setTimeout(() => setCopied(false), 1800);
+  };
+
+  const handleDownload = () => {
+    const safeName =
+      deck.name.trim().replace(/[^a-z0-9\u4e00-\u9fff-_]+/gi, '_') || 'riftbound_deck';
+    const blob = new Blob([output], { type: mimeType });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `${safeName}.${fileExtension}`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const formatOptions: { id: ExportFormat; labelKey: string }[] = [
+    { id: 'standard', labelKey: 'exportStandard' },
+    { id: 'plain', labelKey: 'exportPlain' },
+    { id: 'markdown', labelKey: 'exportMarkdown' },
+    { id: 'csv', labelKey: 'exportCsv' },
+    { id: 'json', labelKey: 'exportJson' },
+  ];
+
+  return (
+    <NativeDialog
+      open={open}
+      onClose={onClose}
+      title={`${t(locale, 'exportDeckTitle')} — ${deck.name}`}
+      maxWidth="760px"
+    >
+      <div className="export-modal">
+        <div className="export-section">
+          <span className="export-label">{t(locale, 'exportFormat')}</span>
+          <div className="segmented-group export-formats" role="group" aria-label={t(locale, 'exportFormat')}>
+            {formatOptions.map((opt) => (
+              <button
+                key={opt.id}
+                type="button"
+                className={`seg-btn ${format === opt.id ? 'is-active' : ''}`}
+                onClick={() => setFormat(opt.id)}
+              >
+                {t(locale, opt.labelKey)}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <div className="export-options">
+          {(format === 'standard' || format === 'plain' || format === 'markdown') && (
+            <label className="chip-toggle">
+              <input
+                type="checkbox"
+                checked={includeSetId}
+                onChange={(e) => setIncludeSetId(e.target.checked)}
+              />
+              <span>{t(locale, 'exportIncludeSet')}</span>
+            </label>
+          )}
+          <label className="chip-toggle">
+            <input
+              type="checkbox"
+              checked={includeSideboard}
+              onChange={(e) => setIncludeSideboard(e.target.checked)}
+            />
+            <span>{t(locale, 'exportIncludeSideboard')}</span>
+          </label>
+          <label className="chip-toggle">
+            <input
+              type="checkbox"
+              checked={includeConsidering}
+              onChange={(e) => setIncludeConsidering(e.target.checked)}
+            />
+            <span>{t(locale, 'exportIncludeConsidering')}</span>
+          </label>
+          {(format === 'markdown' || format === 'json') && (
+            <label className="chip-toggle">
+              <input
+                type="checkbox"
+                checked={includePrimer}
+                onChange={(e) => setIncludePrimer(e.target.checked)}
+              />
+              <span>{t(locale, 'exportIncludePrimer')}</span>
+            </label>
+          )}
+        </div>
+
+        <textarea
+          className="bulk-textarea export-preview"
+          rows={15}
+          readOnly
+          value={output}
+          spellCheck={false}
+          aria-label={t(locale, 'exportDeckTitle')}
+          onFocus={(e) => e.target.select()}
+        />
+
+        <div className="modal-actions export-actions">
+          <button type="button" className="btn btn--ghost" onClick={onClose}>
+            {t(locale, 'close')}
+          </button>
+          <button type="button" className="btn btn--secondary" onClick={handleDownload}>
+            <Download size={15} />
+            <span>
+              {t(locale, 'downloadFile')} (.{fileExtension})
+            </span>
+          </button>
+          <button type="button" className="btn btn--primary" onClick={handleCopy}>
+            {copied ? <Check size={15} /> : <Copy size={15} />}
+            <span>{copied ? t(locale, 'copied') : t(locale, 'copyText')}</span>
           </button>
         </div>
       </div>
