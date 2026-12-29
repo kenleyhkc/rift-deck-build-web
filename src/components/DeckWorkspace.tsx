@@ -3,6 +3,7 @@ import {
   AlertTriangle,
   ArrowRightLeft,
   Columns,
+  Eye,
   Grid,
   Layers,
   Minus,
@@ -46,7 +47,15 @@ interface DeckWorkspaceProps {
   onChangeViewMode: (v: ViewMode) => void;
   onChangeGroupBy: (g: GroupByOption) => void;
   onChangeSortBy: (s: SortByOption) => void;
+  selectedCardId?: string | null;
   onHoverCard: (card: RiftCard, zone?: DeckZone, qty?: number, tag?: string) => void;
+  onTapCard: (
+    card: RiftCard,
+    zone?: DeckZone,
+    qty?: number,
+    tag?: string,
+    forceModal?: boolean
+  ) => void;
   onAdjustEntry: (zone: 'main' | 'rune' | 'battlefield' | 'sideboard' | 'considering', cardId: string, delta: number) => void;
   onMoveEntry: (fromZone: 'main' | 'sideboard' | 'considering', toZone: 'main' | 'sideboard' | 'considering', cardId: string) => void;
   onEditTag: (cardId: string, currentTag?: string) => void;
@@ -67,7 +76,9 @@ export const DeckWorkspace: React.FC<DeckWorkspaceProps> = ({
   onChangeViewMode,
   onChangeGroupBy,
   onChangeSortBy,
+  selectedCardId,
   onHoverCard,
+  onTapCard,
   onAdjustEntry,
   onMoveEntry,
   onEditTag,
@@ -120,14 +131,18 @@ export const DeckWorkspace: React.FC<DeckWorkspaceProps> = ({
   ) => {
     const { card, entry } = item;
     const violations = getViolations(card);
+    const isPreviewing = selectedCardId === card.id;
 
     return (
       <div
         key={`${zone}-${card.id}`}
-        className={`deck-row ${violations.length > 0 ? 'deck-row--invalid' : ''}`}
+        className={`deck-row ${violations.length > 0 ? 'deck-row--invalid' : ''} ${
+          isPreviewing ? 'is-previewing' : ''
+        }`}
         tabIndex={0}
         onMouseEnter={() => onHoverCard(card, zone, entry.qty, entry.customTag)}
         onFocus={() => onHoverCard(card, zone, entry.qty, entry.customTag)}
+        onClick={() => onTapCard(card, zone, entry.qty, entry.customTag)}
       >
         <div className="deck-row__stepper">
           <button
@@ -179,13 +194,28 @@ export const DeckWorkspace: React.FC<DeckWorkspaceProps> = ({
 
         <CostBadges energy={card.energy} power={card.power} might={card.might} compact />
 
-        <div className="deck-row__hover-actions">
+        <div className="deck-row__hover-actions" onClick={(e) => e.stopPropagation()}>
+          <button
+            type="button"
+            className="btn-icon-xs"
+            title={locale === 'zh-Hant' ? '預覽卡牌' : 'Preview card'}
+            aria-label={locale === 'zh-Hant' ? `預覽 ${card.name}` : `Preview ${card.name}`}
+            onClick={(e) => {
+              e.stopPropagation();
+              onTapCard(card, zone, entry.qty, entry.customTag, true);
+            }}
+          >
+            <Eye size={12} />
+          </button>
           {zone === 'main' && (
             <button
               type="button"
               className="btn-icon-xs"
               title={t(locale, 'editTag')}
-              onClick={() => onEditTag(card.id, entry.customTag)}
+              onClick={(e) => {
+                e.stopPropagation();
+                onEditTag(card.id, entry.customTag);
+              }}
             >
               <Tag size={12} />
             </button>
@@ -195,7 +225,10 @@ export const DeckWorkspace: React.FC<DeckWorkspaceProps> = ({
               type="button"
               className="btn-icon-xs"
               title={t(locale, 'moveToSide')}
-              onClick={() => onMoveEntry(zone, 'sideboard', card.id)}
+              onClick={(e) => {
+                e.stopPropagation();
+                onMoveEntry(zone, 'sideboard', card.id);
+              }}
             >
               <ArrowRightLeft size={12} />
             </button>
@@ -205,7 +238,10 @@ export const DeckWorkspace: React.FC<DeckWorkspaceProps> = ({
               type="button"
               className="btn-icon-xs"
               title={t(locale, 'moveToMain')}
-              onClick={() => onMoveEntry(zone, 'main', card.id)}
+              onClick={(e) => {
+                e.stopPropagation();
+                onMoveEntry(zone, 'main', card.id);
+              }}
             >
               <Plus size={12} />
             </button>
@@ -215,7 +251,10 @@ export const DeckWorkspace: React.FC<DeckWorkspaceProps> = ({
               type="button"
               className="btn-icon-xs"
               title={t(locale, 'moveToConsider')}
-              onClick={() => onMoveEntry('main', 'considering', card.id)}
+              onClick={(e) => {
+                e.stopPropagation();
+                onMoveEntry('main', 'considering', card.id);
+              }}
             >
               <Sparkles size={12} />
             </button>
@@ -224,7 +263,10 @@ export const DeckWorkspace: React.FC<DeckWorkspaceProps> = ({
             type="button"
             className="btn-icon-xs btn-icon-xs--danger"
             title="Remove all"
-            onClick={() => onAdjustEntry(zone, card.id, -entry.qty)}
+            onClick={(e) => {
+              e.stopPropagation();
+              onAdjustEntry(zone, card.id, -entry.qty);
+            }}
           >
             <Trash2 size={12} />
           </button>
@@ -239,10 +281,13 @@ export const DeckWorkspace: React.FC<DeckWorkspaceProps> = ({
       <section className="spotlight-grid" aria-label="Core Deck Structure">
         {/* Legend Slot */}
         <div
-          className={`spotlight-card ${!legend ? 'spotlight-card--empty' : ''}`}
+          className={`spotlight-card ${!legend ? 'spotlight-card--empty' : ''} ${
+            legend && selectedCardId === legend.id ? 'is-previewing' : ''
+          }`}
           onMouseEnter={() => legend && onHoverCard(legend, 'legend', 1)}
+          onClick={() => legend && onTapCard(legend, 'legend', 1)}
         >
-          <div className="spotlight-card__header">
+          <div className="spotlight-card__header" onClick={(e) => e.stopPropagation()}>
             <span className="spotlight-card__label">{t(locale, 'legendZone')} (1)</span>
             <div className="spotlight-card__btns">
               <button
@@ -292,10 +337,13 @@ export const DeckWorkspace: React.FC<DeckWorkspaceProps> = ({
 
         {/* Chosen Champion Slot */}
         <div
-          className={`spotlight-card ${!champion ? 'spotlight-card--empty' : ''}`}
+          className={`spotlight-card ${!champion ? 'spotlight-card--empty' : ''} ${
+            champion && selectedCardId === champion.id ? 'is-previewing' : ''
+          }`}
           onMouseEnter={() => champion && onHoverCard(champion, 'champion', 1)}
+          onClick={() => champion && onTapCard(champion, 'champion', 1)}
         >
-          <div className="spotlight-card__header">
+          <div className="spotlight-card__header" onClick={(e) => e.stopPropagation()}>
             <span className="spotlight-card__label">{t(locale, 'championZone')} (1)</span>
             <div className="spotlight-card__btns">
               <button
@@ -391,8 +439,9 @@ export const DeckWorkspace: React.FC<DeckWorkspaceProps> = ({
               runeItems.map(({ entry, card }) => (
                 <div
                   key={card.id}
-                  className="compact-slot-row"
+                  className={`compact-slot-row ${selectedCardId === card.id ? 'is-previewing' : ''}`}
                   onMouseEnter={() => onHoverCard(card, 'rune', entry.qty)}
+                  onClick={() => onTapCard(card, 'rune', entry.qty)}
                 >
                   <div className="compact-slot-row__left">
                     {card.domains.map((d) => (
@@ -400,7 +449,7 @@ export const DeckWorkspace: React.FC<DeckWorkspaceProps> = ({
                     ))}
                     <span>{card.name}</span>
                   </div>
-                  <div className="deck-row__stepper">
+                  <div className="deck-row__stepper" onClick={(e) => e.stopPropagation()}>
                     <button
                       type="button"
                       className="step-btn"
@@ -447,11 +496,12 @@ export const DeckWorkspace: React.FC<DeckWorkspaceProps> = ({
               bfItems.map(({ entry, card }) => (
                 <div
                   key={card.id}
-                  className="compact-slot-row"
+                  className={`compact-slot-row ${selectedCardId === card.id ? 'is-previewing' : ''}`}
                   onMouseEnter={() => onHoverCard(card, 'battlefield', entry.qty)}
+                  onClick={() => onTapCard(card, 'battlefield', entry.qty)}
                 >
                   <span className="compact-slot-row__name">{card.name}</span>
-                  <div className="deck-row__stepper">
+                  <div className="deck-row__stepper" onClick={(e) => e.stopPropagation()}>
                     <span className="deck-row__qty">{entry.qty}x</span>
                     <button
                       type="button"
@@ -594,10 +644,13 @@ export const DeckWorkspace: React.FC<DeckWorkspaceProps> = ({
                   return (
                     <tr
                       key={card.id}
-                      className={violations.length > 0 ? 'is-invalid' : ''}
+                      className={`${violations.length > 0 ? 'is-invalid' : ''} ${
+                        selectedCardId === card.id ? 'is-previewing' : ''
+                      }`}
                       onMouseEnter={() => onHoverCard(card, 'main', entry.qty, entry.customTag)}
+                      onClick={() => onTapCard(card, 'main', entry.qty, entry.customTag)}
                     >
-                      <td>
+                      <td onClick={(e) => e.stopPropagation()}>
                         <div className="deck-row__stepper">
                           <button
                             type="button"
@@ -642,13 +695,24 @@ export const DeckWorkspace: React.FC<DeckWorkspaceProps> = ({
                         <button
                           type="button"
                           className="tag-chip tag-chip--btn"
-                          onClick={() => onEditTag(card.id, entry.customTag)}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onEditTag(card.id, entry.customTag);
+                          }}
                         >
                           {entry.customTag || '+ Tag'}
                         </button>
                       </td>
-                      <td>
+                      <td onClick={(e) => e.stopPropagation()}>
                         <div className="table-actions">
+                          <button
+                            type="button"
+                            className="btn-icon-xs"
+                            title={locale === 'zh-Hant' ? '預覽卡牌' : 'Preview card'}
+                            onClick={() => onTapCard(card, 'main', entry.qty, entry.customTag, true)}
+                          >
+                            <Eye size={12} />
+                          </button>
                           <button
                             type="button"
                             className="btn-icon-xs"
@@ -685,8 +749,9 @@ export const DeckWorkspace: React.FC<DeckWorkspaceProps> = ({
                 {grp.items.map(({ entry, card }) => (
                   <div
                     key={card.id}
-                    className="visual-card"
+                    className={`visual-card ${selectedCardId === card.id ? 'is-previewing' : ''}`}
                     onMouseEnter={() => onHoverCard(card, 'main', entry.qty, entry.customTag)}
+                    onClick={() => onTapCard(card, 'main', entry.qty, entry.customTag)}
                   >
                     <div className="visual-card__img-wrap">
                       {card.imageUrl && (
@@ -698,7 +763,10 @@ export const DeckWorkspace: React.FC<DeckWorkspaceProps> = ({
                         />
                       )}
                       <span className="visual-card__badge">{entry.qty}x</span>
-                      <div className="visual-card__overlay">
+                      <div
+                        className="visual-card__overlay"
+                        onClick={(e) => e.stopPropagation()}
+                      >
                         <button
                           type="button"
                           className="step-btn"
@@ -734,16 +802,17 @@ export const DeckWorkspace: React.FC<DeckWorkspaceProps> = ({
                 {grp.items.map(({ entry, card }, idx) => (
                   <div
                     key={card.id}
-                    className="stack-card"
+                    className={`stack-card ${selectedCardId === card.id ? 'is-previewing' : ''}`}
                     style={{ ['--stack-index' as string]: idx }}
                     onMouseEnter={() => onHoverCard(card, 'main', entry.qty, entry.customTag)}
+                    onClick={() => onTapCard(card, 'main', entry.qty, entry.customTag)}
                   >
                     {card.imageUrl ? (
                       <img src={card.imageUrl} alt={card.name} loading="lazy" />
                     ) : (
                       <div className="stack-card__fallback">{card.name}</div>
                     )}
-                    <div className="stack-card__pill">
+                    <div className="stack-card__pill" onClick={(e) => e.stopPropagation()}>
                       <span>{entry.qty}x</span>
                       <button
                         type="button"

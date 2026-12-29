@@ -22,6 +22,7 @@ import {
 import { matchesSearchQuery, rankCardResults } from '../utils/searchParser';
 import { t } from '../utils/i18n';
 import { CostBadges, DomainPip } from './DomainBadge';
+import { CardPreviewPane } from './CardPreviewPane';
 import { NativeDialog } from './NativeDialog';
 
 export { CreateDeckDialog, type CreateDeckResult } from './CreateDeckWizard';
@@ -843,6 +844,58 @@ export const TagEditorDialog: React.FC<{
           </button>
         </div>
       </form>
+    </NativeDialog>
+  );
+};
+
+/* ---------- Card Preview Modal (Tablet / Mobile / Zoom) ---------- */
+export const CardPreviewDialog: React.FC<{
+  open: boolean;
+  onClose: () => void;
+  card: RiftCard | null;
+  allCards: RiftCard[];
+  locale: Locale;
+  activeZone?: DeckZone;
+  qtyInZone?: number;
+  customTag?: string;
+  onSwapPrinting?: (newCardId: string) => void;
+  onAdjustQty?: (delta: number) => void;
+  onEditTag?: () => void;
+  onQuickAdd?: (card: RiftCard, zone: DeckZone) => void;
+}> = ({
+  open,
+  onClose,
+  card,
+  allCards,
+  locale,
+  activeZone,
+  qtyInZone,
+  customTag,
+  onSwapPrinting,
+  onAdjustQty,
+  onEditTag,
+  onQuickAdd,
+}) => {
+  return (
+    <NativeDialog
+      open={open && Boolean(card)}
+      onClose={onClose}
+      title={card?.name ?? ''}
+      maxWidth="440px"
+    >
+      <CardPreviewPane
+        card={card}
+        allCards={allCards}
+        locale={locale}
+        activeZone={activeZone}
+        qtyInZone={qtyInZone}
+        customTag={customTag}
+        onSwapPrinting={onSwapPrinting}
+        onAdjustQty={onAdjustQty}
+        onEditTag={onEditTag}
+        onQuickAdd={onQuickAdd}
+        inModal
+      />
     </NativeDialog>
   );
 };

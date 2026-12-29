@@ -16,6 +16,7 @@ import {
   Play,
   Plus,
   Search,
+  Smartphone,
   Sun,
   BarChart3,
 } from 'lucide-react';
@@ -48,6 +49,7 @@ import { PlaytestView } from './components/PlaytestView';
 import {
   BulkEditDialog,
   CardBrowserDialog,
+  CardPreviewDialog,
   CreateDeckDialog,
   CreateDeckResult,
   ExportDeckDialog,
@@ -72,6 +74,11 @@ const STORAGE_THEME_KEY = 'riftfield-color-scheme';
 type ThemePref = 'system' | 'light' | 'dark';
 type ActiveTab = 'decklist' | 'stats' | 'primer' | 'playtest';
 type PageView = 'builder' | 'my-decks';
+
+interface BeforeInstallPromptEvent extends Event {
+  prompt: () => Promise<void>;
+  userChoice: Promise<{ outcome: 'accepted' | 'dismissed' }>;
+}
 
 export function App() {
   const [cards, setCards] = useState<RiftCard[]>([]);
@@ -127,6 +134,7 @@ export function App() {
   const [showAuthModal, setShowAuthModal] = useState(false);
   const [showBulkModal, setShowBulkModal] = useState(false);
   const [exportDeckId, setExportDeckId] = useState<string | null>(null);
+  const [showPreviewModal, setShowPreviewModal] = useState(false);
   const [showSyntaxModal, setShowSyntaxModal] = useState(false);
   const [showLegalityDetails, setShowLegalityDetails] = useState(false);
   const [browserConfig, setBrowserConfig] = useState<{
@@ -141,6 +149,57 @@ export function App() {
   }>({ open: false, cardId: '', currentTag: '' });
 
   const [toast, setToast] = useState<string | null>(null);
+  const [deferredInstallPrompt, setDeferredInstallPrompt] =
+    useState<BeforeInstallPromptEvent | null>(null);
+  const [isInstalling, setIsInstalling] = useState(false);
+  const supportsWebInstall =
+    typeof Navigator !== 'undefined' &&
+    typeof (Navigator.prototype as Navigator & { install?: () => Promise<void> }).install ===
+      'function';
+
+  useEffect(() => {
+    const onBeforeInstall = (e: Event) => {
+      e.preventDefault();
+      setDeferredInstallPrompt(e as BeforeInstallPromptEvent);
+    };
+    const onAppInstalled = () => {
+      setDeferredInstallPrompt(null);
+    };
+    window.addEventListener('beforeinstallprompt', onBeforeInstall);
+    window.addEventListener('appinstalled', onAppInstalled);
+    return () => {
+      window.removeEventListener('beforeinstallprompt', onBeforeInstall);
+      window.removeEventListener('appinstalled', onAppInstalled);
+    };
+  }, []);
+
+  const handleInstallClick = async () => {
+    if (isInstalling) return;
+    setIsInstalling(true);
+    try {
+      const nav = navigator as Navigator & { install?: () => Promise<void> };
+      if (supportsWebInstall && nav.install) {
+        await nav.install();
+        showToast(t(locale, 'installSuccess'));
+      } else if (deferredInstallPrompt) {
+        const promptEvent = deferredInstallPrompt;
+        setDeferredInstallPrompt(null);
+        await promptEvent.prompt();
+        const { outcome } = await promptEvent.userChoice;
+        showToast(
+          outcome === 'accepted' ? t(locale, 'installSuccess') : t(locale, 'installCanceled')
+        );
+      }
+    } catch (err) {
+      if ((err as Error)?.name === 'AbortError') {
+        showToast(t(locale, 'installCanceled'));
+      } else {
+        console.error('PWA install error:', err);
+      }
+    } finally {
+      setIsInstalling(false);
+    }
+  };
 
   const showToast = (msg: string) => {
     setToast(msg);
@@ -302,6 +361,44 @@ export function App() {
 
     showToast(`+1 ${card.name} → ${zone}`);
   };
+
+  const handleTapCard = (
+    card: RiftCard,
+    zone?: DeckZone,
+    qty?: number,
+    tag?: string,
+    forceModal = false
+  ) => {
+    setPreviewState({ card, zone, qty, tag });
+    if (
+      forceModal ||
+      (typeof window !== 'undefined' && window.matchMedia('(max-width: 740px)').matches)
+    ) {
+      setShowPreviewModal(true);
+    }
+  };
+
+  // Keep preview qty & tag synced with live deck state
+  const livePreviewEntry = useMemo(() => {
+    const c = previewState.card;
+    const z = previewState.zone;
+    if (!c || !z || !activeDeck) return null;
+    if (z === 'legend') return activeDeck.legendId === c.id ? { qty: 1, tag: undefined } : { qty: 0, tag: undefined };
+    if (z === 'champion') return activeDeck.championId === c.id ? { qty: 1, tag: undefined } : { qty: 0, tag: undefined };
+    const list =
+      z === 'rune'
+        ? activeDeck.runes
+        : z === 'battlefield'
+          ? activeDeck.battlefields
+          : activeDeck[z];
+    const found = list.find((e) => e.cardId === c.id);
+    return found ? { qty: found.qty, tag: found.customTag } : { qty: 0, tag: undefined };
+  }, [previewState.card, previewState.zone, activeDeck]);
+
+  const effectivePreviewQty =
+    livePreviewEntry !== null ? livePreviewEntry.qty : previewState.qty;
+  const effectivePreviewTag =
+    livePreviewEntry !== null ? livePreviewEntry.tag : previewState.tag;
 
   const handleAdjustEntry = (
     zone: 'main' | 'rune' | 'battlefield' | 'sideboard' | 'considering',
@@ -609,6 +706,17 @@ export function App() {
           </div>
 
           <div className="top-nav__right">
+            {(supportsWebInstall || deferredInstallPrompt) && (
+              <button
+                type="button"
+                className="btn btn--accent btn--sm"
+                aria-disabled={isInstalling ? 'true' : undefined}
+                onClick={handleInstallClick}
+              >
+                <Smartphone size={15} />
+                <span>{t(locale, 'installApp')}</span>
+              </button>
+            )}
             {currentUser ? (
               <div className="nav-user-group">
                 <button
@@ -892,10 +1000,11 @@ export function App() {
                     allCards={cards}
                     locale={locale}
                     activeZone={previewState.zone}
-                    qtyInZone={previewState.qty}
-                    customTag={previewState.tag}
+                    qtyInZone={effectivePreviewQty}
+                    customTag={effectivePreviewTag}
                     onSwapPrinting={handleSwapPrinting}
                     onQuickAdd={handleAddCard}
+                    onExpandPreview={() => setShowPreviewModal(true)}
                     onAdjustQty={
                       previewState.card &&
                       previewState.zone &&
@@ -920,7 +1029,7 @@ export function App() {
                             setTagDialog({
                               open: true,
                               cardId: previewState.card!.id,
-                              currentTag: previewState.tag ?? '',
+                              currentTag: effectivePreviewTag ?? '',
                             })
                         : undefined
                     }
@@ -940,9 +1049,11 @@ export function App() {
                     onChangeViewMode={setViewMode}
                     onChangeGroupBy={setGroupBy}
                     onChangeSortBy={setSortBy}
+                    selectedCardId={previewState.card?.id ?? null}
                     onHoverCard={(card, zone, qty, tag) =>
                       setPreviewState({ card, zone, qty, tag })
                     }
+                    onTapCard={handleTapCard}
                     onAdjustEntry={handleAdjustEntry}
                     onMoveEntry={handleMoveEntry}
                     onEditTag={(cardId, currentTag) =>
@@ -1002,6 +1113,7 @@ export function App() {
                   card={previewState.card}
                   allCards={cards}
                   locale={locale}
+                  onExpandPreview={() => setShowPreviewModal(true)}
                 />
               </div>
               <div className="moxfield-split__canvas">
@@ -1009,7 +1121,7 @@ export function App() {
                   deck={activeDeck}
                   cardMap={cardMap}
                   locale={locale}
-                  onHoverCard={(c) => setPreviewState({ card: c })}
+                  onHoverCard={(c) => handleTapCard(c)}
                 />
               </div>
             </div>
@@ -1109,6 +1221,74 @@ export function App() {
           />
         </>
       )}
+
+      <CardPreviewDialog
+        open={showPreviewModal}
+        onClose={() => setShowPreviewModal(false)}
+        card={previewState.card}
+        allCards={cards}
+        locale={locale}
+        activeZone={previewState.zone}
+        qtyInZone={effectivePreviewQty}
+        customTag={effectivePreviewTag}
+        onSwapPrinting={handleSwapPrinting}
+        onQuickAdd={handleAddCard}
+        onAdjustQty={
+          previewState.card &&
+          previewState.zone &&
+          previewState.zone !== 'legend' &&
+          previewState.zone !== 'champion'
+            ? (delta) =>
+                handleAdjustEntry(
+                  previewState.zone as
+                    | 'main'
+                    | 'rune'
+                    | 'battlefield'
+                    | 'sideboard'
+                    | 'considering',
+                  previewState.card!.id,
+                  delta
+                )
+            : undefined
+        }
+        onEditTag={
+          previewState.card && previewState.zone === 'main'
+            ? () => {
+                setShowPreviewModal(false);
+                setTagDialog({
+                  open: true,
+                  cardId: previewState.card!.id,
+                  currentTag: effectivePreviewTag ?? '',
+                });
+              }
+            : undefined
+        }
+      />
+
+      {activeDeck &&
+        pageView === 'builder' &&
+        (activeTab === 'decklist' || activeTab === 'playtest') &&
+        previewState.card && (
+          <button
+            type="button"
+            className="mobile-preview-bar"
+            onClick={() => setShowPreviewModal(true)}
+          >
+            {previewState.card.imageUrl && (
+              <img
+                src={previewState.card.imageUrl}
+                alt=""
+                className="mobile-preview-bar__thumb"
+              />
+            )}
+            <span className="mobile-preview-bar__text">
+              <strong>{previewState.card.name}</strong>
+              <span>
+                {locale === 'zh-Hant' ? '點擊查看完整卡圖與規則' : 'Tap to preview card'}
+              </span>
+            </span>
+          </button>
+        )}
 
       <SyntaxHelpDialog
         open={showSyntaxModal}

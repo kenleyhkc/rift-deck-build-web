@@ -1,5 +1,5 @@
 import React from 'react';
-import { RefreshCw, Tag, Plus, Minus, Sparkles } from 'lucide-react';
+import { RefreshCw, Tag, Plus, Minus, Sparkles, Maximize2 } from 'lucide-react';
 import { DeckZone, Locale, RiftCard } from '../types/riftbound';
 import { getPrintingsForCard } from '../utils/rules';
 import { t } from '../utils/i18n';
@@ -16,6 +16,8 @@ interface CardPreviewPaneProps {
   onAdjustQty?: (delta: number) => void;
   onEditTag?: () => void;
   onQuickAdd?: (card: RiftCard, zone: DeckZone) => void;
+  onExpandPreview?: () => void;
+  inModal?: boolean;
 }
 
 export const CardPreviewPane: React.FC<CardPreviewPaneProps> = ({
@@ -29,6 +31,8 @@ export const CardPreviewPane: React.FC<CardPreviewPaneProps> = ({
   onAdjustQty,
   onEditTag,
   onQuickAdd,
+  onExpandPreview,
+  inModal = false,
 }) => {
   if (!card) {
     return (
@@ -47,8 +51,18 @@ export const CardPreviewPane: React.FC<CardPreviewPaneProps> = ({
   const isLandscape = card.orientation === 'landscape';
 
   return (
-    <aside className="preview-pane" aria-label={`Preview: ${card.name}`}>
-      <div className={`preview-card-frame ${isLandscape ? 'preview-card-frame--landscape' : ''}`}>
+    <aside
+      className={`preview-pane ${inModal ? 'preview-pane--modal' : ''}`}
+      aria-label={`Preview: ${card.name}`}
+    >
+      <div
+        className={`preview-card-frame ${isLandscape ? 'preview-card-frame--landscape' : ''} ${
+          onExpandPreview && !inModal ? 'preview-card-frame--clickable' : ''
+        }`}
+        onClick={() => {
+          if (onExpandPreview && !inModal) onExpandPreview();
+        }}
+      >
         {card.imageUrl ? (
           <img
             key={card.id}
@@ -61,6 +75,19 @@ export const CardPreviewPane: React.FC<CardPreviewPaneProps> = ({
           <div className="preview-card-fallback">
             <span>{card.name}</span>
           </div>
+        )}
+        {onExpandPreview && !inModal && (
+          <button
+            type="button"
+            className="preview-zoom-btn"
+            aria-label={locale === 'zh-Hant' ? '放大預覽卡牌' : 'Expand card preview'}
+            onClick={(e) => {
+              e.stopPropagation();
+              onExpandPreview();
+            }}
+          >
+            <Maximize2 size={14} />
+          </button>
         )}
       </div>
 

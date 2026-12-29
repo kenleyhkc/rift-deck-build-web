@@ -202,7 +202,11 @@ export const PlaytestView: React.FC<PlaytestViewProps> = ({
           <div className="playtest-zone__label">Legend & Champion Zone</div>
           <div className="playtest-cards-row">
             {legend && (
-              <div className="sim-card" onMouseEnter={() => onHoverCard(legend)}>
+              <div
+                className="sim-card"
+                onMouseEnter={() => onHoverCard(legend)}
+                onClick={() => onHoverCard(legend)}
+              >
                 {legend.imageUrl && <img src={legend.imageUrl} alt={legend.name} />}
                 <span className="sim-card__tag">Legend</span>
               </div>
@@ -211,11 +215,12 @@ export const PlaytestView: React.FC<PlaytestViewProps> = ({
               <div
                 className="sim-card"
                 onMouseEnter={() => onHoverCard(championInZone.card)}
+                onClick={() => onHoverCard(championInZone.card)}
               >
                 {championInZone.card.imageUrl && (
                   <img src={championInZone.card.imageUrl} alt={championInZone.card.name} />
                 )}
-                <div className="sim-card__actions">
+                <div className="sim-card__actions" onClick={(e) => e.stopPropagation()}>
                   <button
                     type="button"
                     className="btn btn--primary btn--xs"
@@ -240,6 +245,7 @@ export const PlaytestView: React.FC<PlaytestViewProps> = ({
                   key={bf.id}
                   className="bf-pill"
                   onMouseEnter={() => onHoverCard(bf)}
+                  onClick={() => onHoverCard(bf)}
                 >
                   {bf.name}
                 </span>
@@ -353,11 +359,12 @@ export const PlaytestView: React.FC<PlaytestViewProps> = ({
               key={item.uid}
               className="sim-card sim-card--hand"
               onMouseEnter={() => onHoverCard(item.card)}
+              onClick={() => onHoverCard(item.card)}
             >
               {item.card.imageUrl && (
                 <img src={item.card.imageUrl} alt={item.card.name} />
               )}
-              <div className="sim-card__actions">
+              <div className="sim-card__actions" onClick={(e) => e.stopPropagation()}>
                 <button
                   type="button"
                   className="btn btn--primary btn--xs"

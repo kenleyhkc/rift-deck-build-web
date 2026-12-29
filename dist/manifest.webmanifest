@@ -1,0 +1,27 @@
+{
+  "id": "./",
+  "name": "Riftfield — Riftbound Deck Builder",
+  "short_name": "Riftfield",
+  "description": "Moxfield-style Riftbound TCG deck builder with full offline card database, stats, primer, and playtest simulator.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "any",
+  "theme_color": "#0e1015",
+  "background_color": "#0e1015",
+  "categories": ["games", "utilities"],
+  "icons": [
+    {
+      "src": "./icons/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "./icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}
