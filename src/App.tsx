@@ -42,6 +42,7 @@ import { t } from './utils/i18n';
 import { DomainPip } from './components/DomainBadge';
 import { CardPreviewPane } from './components/CardPreviewPane';
 import { QuickAddBar } from './components/QuickAddBar';
+import { InlineCardFinder } from './components/InlineCardFinder';
 import { DeckWorkspace } from './components/DeckWorkspace';
 import { StatsView } from './components/StatsView';
 import { PrimerView } from './components/PrimerView';
@@ -133,6 +134,15 @@ export function App() {
   const [showCreateModal, setShowCreateModal] = useState(false);
   const [showAuthModal, setShowAuthModal] = useState(false);
   const [showBulkModal, setShowBulkModal] = useState(false);
+  const [showInlineFinder, setShowInlineFinder] = useState<boolean>(() => {
+    try {
+      const saved = localStorage.getItem('riftfield-show-finder-v1');
+      if (saved !== null) return saved === '1';
+    } catch {
+      // ignore
+    }
+    return true;
+  });
   const [exportDeckId, setExportDeckId] = useState<string | null>(null);
   const [showPreviewModal, setShowPreviewModal] = useState(false);
   const [showSyntaxModal, setShowSyntaxModal] = useState(false);
@@ -254,6 +264,14 @@ export function App() {
       // ignore
     }
   }, [theme]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('riftfield-show-finder-v1', showInlineFinder ? '1' : '0');
+    } catch {
+      // ignore
+    }
+  }, [showInlineFinder]);
 
   const cardMap = useMemo(() => {
     const map = new Map<string, RiftCard>();
@@ -993,7 +1011,7 @@ export function App() {
                 onOpenSyntaxHelp={() => setShowSyntaxModal(true)}
               />
 
-              <div className="moxfield-split">
+              <div className={`moxfield-split ${showInlineFinder ? 'moxfield-split--with-finder' : ''}`}>
                 <div className="moxfield-split__preview">
                   <CardPreviewPane
                     card={previewState.card}
@@ -1033,6 +1051,25 @@ export function App() {
                             })
                         : undefined
                     }
+                  />
+                </div>
+
+                <div className="moxfield-split__finder">
+                  <InlineCardFinder
+                    open={showInlineFinder}
+                    onToggleOpen={() => setShowInlineFinder((v) => !v)}
+                    allCards={cards}
+                    deck={activeDeck}
+                    cardMap={cardMap}
+                    allowedDomains={allowedDomains}
+                    legendTags={legendCard?.tags ?? []}
+                    locale={locale}
+                    onAddCard={handleAddCard}
+                    onAdjustEntry={handleAdjustEntry}
+                    onHoverCard={(card, zone, qty) =>
+                      setPreviewState({ card, zone, qty })
+                    }
+                    onTapCard={(card, zone, qty) => handleTapCard(card, zone, qty)}
                   />
                 </div>
 
