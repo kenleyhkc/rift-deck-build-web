@@ -30,6 +30,7 @@ import {
   Locale,
   RiftCard,
   SortByOption,
+  Top4MetaDataset,
   ViewMode,
 } from './types/riftbound';
 import {
@@ -83,6 +84,7 @@ interface BeforeInstallPromptEvent extends Event {
 
 export function App() {
   const [cards, setCards] = useState<RiftCard[]>([]);
+  const [top4Meta, setTop4Meta] = useState<Top4MetaDataset | null>(null);
   const [loadingCards, setLoadingCards] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
 
@@ -218,7 +220,7 @@ export function App() {
     }, 2200);
   };
 
-  // Load cards catalog
+  // Load cards catalog and Top 4 tournament meta stats
   useEffect(() => {
     fetch(`${import.meta.env.BASE_URL}data/cards.json`)
       .then((res) => {
@@ -232,6 +234,15 @@ export function App() {
       .catch((err) => {
         setLoadError(err.message);
         setLoadingCards(false);
+      });
+
+    fetch(`${import.meta.env.BASE_URL}data/top4-meta.json`)
+      .then((res) => (res.ok ? res.json() : null))
+      .then((meta: Top4MetaDataset | null) => {
+        if (meta) setTop4Meta(meta);
+      })
+      .catch(() => {
+        // Non-fatal: app works gracefully without meta stats
       });
   }, []);
 
@@ -1059,6 +1070,8 @@ export function App() {
                     open={showInlineFinder}
                     onToggleOpen={() => setShowInlineFinder((v) => !v)}
                     allCards={cards}
+                    top4Meta={top4Meta}
+                    activeLegend={legendCard ?? null}
                     deck={activeDeck}
                     cardMap={cardMap}
                     allowedDomains={allowedDomains}
@@ -1181,6 +1194,7 @@ export function App() {
         open={showCreateModal}
         onClose={() => setShowCreateModal(false)}
         allCards={cards}
+        top4Meta={top4Meta}
         locale={locale}
         onCreate={handleCreateDeck}
       />

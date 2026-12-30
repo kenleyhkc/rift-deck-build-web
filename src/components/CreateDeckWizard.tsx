@@ -18,6 +18,7 @@ import {
   Domain,
   Locale,
   RiftCard,
+  Top4MetaDataset,
 } from '../types/riftbound';
 import {
   buildDeckRecommendations,
@@ -51,9 +52,10 @@ export const CreateDeckDialog: React.FC<{
   open: boolean;
   onClose: () => void;
   allCards: RiftCard[];
+  top4Meta: Top4MetaDataset | null;
   locale: Locale;
   onCreate: (opts: CreateDeckResult) => void;
-}> = ({ open, onClose, allCards, locale, onCreate }) => {
+}> = ({ open, onClose, allCards, top4Meta, locale, onCreate }) => {
   const zh = locale === 'zh-Hant';
 
   const [step, setStep] = useState<WizardStep>(1);
@@ -123,10 +125,18 @@ export const CreateDeckDialog: React.FC<{
         battlefields: [],
         runes: [],
         detectedThemes: [],
+        top4LegendSamples: 0,
+        top4TotalDecks: 0,
       };
     }
-    return buildDeckRecommendations(selectedLegends, selectedChampion, pool, locale);
-  }, [selectedLegends, selectedChampion, pool, locale]);
+    return buildDeckRecommendations(
+      selectedLegends,
+      selectedChampion,
+      pool,
+      locale,
+      top4Meta
+    );
+  }, [selectedLegends, selectedChampion, pool, locale, top4Meta]);
 
   const parsedImport = useMemo(
     () => (importText.trim() ? parseDecklistText(importText, allCards) : null),
@@ -339,13 +349,21 @@ export const CreateDeckDialog: React.FC<{
   };
 
   const renderRecCard = (item: RecommendedCardItem) => {
-    const { card, category, reasons } = item;
+    const { card, category, reasons, top4 } = item;
     const qty =
       category === 'rune'
         ? runeQtyMap[card.id] ?? 0
         : category === 'battlefield'
           ? bfQtyMap[card.id] ?? 0
           : mainQtyMap[card.id] ?? 0;
+
+    const top4Tier = top4
+      ? top4.pct >= 75
+        ? 'high'
+        : top4.pct >= 40
+          ? 'mid'
+          : 'low'
+      : null;
 
     return (
       <div
@@ -379,6 +397,34 @@ export const CreateDeckDialog: React.FC<{
                 compact
               />
             </div>
+
+            {top4 && top4Tier && (
+              <div
+                className={`top4-stat-row top4-badge--${top4Tier}`}
+                title={`${top4.count}/${top4.sampleSize} Top 4 decks · avg ${top4.avgQty}x`}
+              >
+                <div className="top4-stat-row__head">
+                  <span className="top4-pct-label">
+                    <strong>{top4.pct}%</strong>{' '}
+                    {top4.scope === 'legend'
+                      ? 'Top 4'
+                      : top4.scope === 'domain'
+                        ? `${top4.scopeLabel} Top 4`
+                        : 'Meta Top 4'}
+                  </span>
+                  <span className="top4-avg-qty">
+                    {top4.count}/{top4.sampleSize} · avg {top4.avgQty}x
+                  </span>
+                </div>
+                <div className="top4-bar" aria-hidden="true">
+                  <div
+                    className="top4-bar__fill"
+                    style={{ inlineSize: `${Math.min(100, Math.max(4, top4.pct))}%` }}
+                  />
+                </div>
+              </div>
+            )}
+
             <div className="wizard-rec-card__reasons">
               {reasons.map((r) => (
                 <span key={r} className="wizard-reason-pill">
@@ -980,6 +1026,17 @@ export const CreateDeckDialog: React.FC<{
                         {theme}
                       </span>
                     ))}
+                    {recommendations.top4TotalDecks > 0 && (
+                      <span className="theme-chip">
+                        {recommendations.top4LegendSamples >= 3
+                          ? zh
+                            ? `Top 4 數據：${recommendations.top4LegendSamples} 副實戰牌表`
+                            : `Top 4 Data: ${recommendations.top4LegendSamples} lists`
+                          : zh
+                            ? `領域 Top 4 回退統計（共 ${recommendations.top4TotalDecks} 副賽事 Top 4）`
+                            : `Domain Top 4 Fallback (${recommendations.top4TotalDecks} Top 4 lists)`}
+                      </span>
+                    )}
                   </div>
 
                   <div className="wizard-rec-summary__actions">

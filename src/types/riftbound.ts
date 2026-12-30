@@ -100,3 +100,32 @@ export interface DeckLegalityReport {
   sideboardCount: number;
   totalDeckCards: number;
 }
+
+export interface Top4CardStat {
+  count: number;
+  pct: number;
+  avgQty: number;
+}
+
+export interface Top4Bucket {
+  sampleSize: number;
+  cards: Record<string, Top4CardStat>;
+}
+
+export interface Top4MetaDataset {
+  generatedAt: string;
+  source: string;
+  totalTop4Decks: number;
+  byLegend: Record<string, Top4Bucket>;
+  byDomain: Record<string, Top4Bucket>;
+  byBattlefield: Top4Bucket;
+}
+
+export interface Top4InclusionInfo {
+  pct: number;
+  count: number;
+  sampleSize: number;
+  avgQty: number;
+  scope: 'legend' | 'domain' | 'meta';
+  scopeLabel?: string;
+}

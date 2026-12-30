@@ -1,4 +1,10 @@
-import { Domain, Locale, RiftCard } from '../types/riftbound';
+import {
+  Domain,
+  Locale,
+  RiftCard,
+  Top4InclusionInfo,
+  Top4MetaDataset,
+} from '../types/riftbound';
 import {
   cardMatchesDomains,
   cardMatchesLegendTag,
@@ -8,13 +14,16 @@ import {
 const VARIANT_SUFFIX_RE =
   /\s*\((Alternate Art|GG EZ|Launch Exclusive|Metal|Overnumbered|Signature|Starter|Ultimate)\)$/i;
 
+const MIN_LEGEND_SAMPLE_SIZE = 3;
+
 /**
  * Normalizes a card name across punctuation variants (e.g. "Vi - Destructive" vs "Vi, Destructive")
- * so the wizard does not present duplicate cards in pickers.
+ * so the wizard and meta dataset match cards consistently.
  */
 export function getWizardCanonicalKey(card: RiftCard): string {
   const base = card.name
     .replace(VARIANT_SUFFIX_RE, '')
+    .replace(/\s*-\s*Starter$/i, '')
     .replace(/[,\-–]+/g, ' ')
     .replace(/\s+/g, ' ')
     .trim()
@@ -32,6 +41,77 @@ export function deduplicateWizardCards(cards: RiftCard[]): RiftCard[] {
     }
   }
   return Array.from(bestByKey.values());
+}
+
+export function getTop4Inclusion(
+  card: RiftCard,
+  legends: RiftCard[],
+  allowedDomains: Domain[],
+  top4Meta: Top4MetaDataset | null
+): Top4InclusionInfo | undefined {
+  if (!top4Meta) return undefined;
+  const cardKey = getWizardCanonicalKey(card);
+
+  // 1. Check Legend-specific Top 4 data first (when Legend has enough tournament samples)
+  let bestLegendHit: Top4InclusionInfo | undefined;
+  for (const leg of legends) {
+    const bucket = top4Meta.byLegend[getWizardCanonicalKey(leg)];
+    if (!bucket || bucket.sampleSize < MIN_LEGEND_SAMPLE_SIZE) continue;
+    const stat = bucket.cards[cardKey];
+    if (stat && stat.pct > 0) {
+      if (!bestLegendHit || stat.pct > bestLegendHit.pct) {
+        bestLegendHit = {
+          pct: stat.pct,
+          count: stat.count,
+          sampleSize: bucket.sampleSize,
+          avgQty: stat.avgQty,
+          scope: 'legend',
+          scopeLabel: leg.name,
+        };
+      }
+    }
+  }
+  if (bestLegendHit) return bestLegendHit;
+
+  // 2. Battlefields fall back to overall Meta Top 4 battlefield rate
+  if (card.type === 'Battlefield') {
+    const bfStat = top4Meta.byBattlefield?.cards[cardKey];
+    if (bfStat && bfStat.pct > 0) {
+      return {
+        pct: bfStat.pct,
+        count: bfStat.count,
+        sampleSize: top4Meta.byBattlefield.sampleSize,
+        avgQty: bfStat.avgQty,
+        scope: 'meta',
+      };
+    }
+    return undefined;
+  }
+
+  // 3. Domain-wide fallback: check Top 4 inclusion across matching Domain decks
+  const candidateDomains = (card.domains || []).filter(
+    (d) => d !== 'Colorless' && (allowedDomains.length === 0 || allowedDomains.includes(d))
+  );
+
+  let bestDomainHit: Top4InclusionInfo | undefined;
+  for (const dm of candidateDomains) {
+    const bucket = top4Meta.byDomain[dm];
+    if (!bucket || bucket.sampleSize === 0) continue;
+    const stat = bucket.cards[cardKey];
+    if (stat && stat.pct > 0) {
+      if (!bestDomainHit || stat.pct > bestDomainHit.pct) {
+        bestDomainHit = {
+          pct: stat.pct,
+          count: stat.count,
+          sampleSize: bucket.sampleSize,
+          avgQty: stat.avgQty,
+          scope: 'domain',
+          scopeLabel: dm,
+        };
+      }
+    }
+  }
+  return bestDomainHit;
 }
 
 export function getMatchingChampions(
@@ -108,6 +188,7 @@ export interface RecommendedCardItem {
   maxQty: number;
   reasons: string[];
   score: number;
+  top4?: Top4InclusionInfo;
 }
 
 export interface DeckRecommendations {
@@ -117,13 +198,24 @@ export interface DeckRecommendations {
   battlefields: RecommendedCardItem[];
   runes: RecommendedCardItem[];
   detectedThemes: string[];
+  top4LegendSamples: number;
+  top4TotalDecks: number;
+}
+
+function sortByTop4ThenScore(a: RecommendedCardItem, b: RecommendedCardItem): number {
+  const pa = a.top4 ? (a.top4.scope === 'legend' ? a.top4.pct + 1000 : a.top4.pct) : -1;
+  const pb = b.top4 ? (b.top4.scope === 'legend' ? b.top4.pct + 1000 : b.top4.pct) : -1;
+  if (pb !== pa) return pb - pa;
+  if (b.score !== a.score) return b.score - a.score;
+  return (a.card.energy ?? 99) - (b.card.energy ?? 99);
 }
 
 export function buildDeckRecommendations(
   legendOrLegends: RiftCard | RiftCard[] | null,
   champion: RiftCard | null,
   pool: RiftCard[],
-  locale: Locale
+  locale: Locale,
+  top4Meta: Top4MetaDataset | null = null
 ): DeckRecommendations {
   const zh = locale === 'zh-Hant';
   const legends: RiftCard[] = Array.isArray(legendOrLegends)
@@ -141,6 +233,11 @@ export function buildDeckRecommendations(
         ? champion.domains.filter((d) => d !== 'Colorless')
         : [];
 
+  const legendSamples = legends.reduce((sum, leg) => {
+    const b = top4Meta?.byLegend[getWizardCanonicalKey(leg)];
+    return sum + (b?.sampleSize ?? 0);
+  }, 0);
+
   const anchorText = `${legends.map((l) => l.text).join(' ')} ${champion?.text ?? ''}`;
   const anchorMechanics = detectMechanics(anchorText);
   const anchorTags = new Set<string>([
@@ -156,6 +253,13 @@ export function buildDeckRecommendations(
   const markUsed = (card: RiftCard) => usedKeys.add(getWizardCanonicalKey(card));
   const isUsed = (card: RiftCard) => usedKeys.has(getWizardCanonicalKey(card));
 
+  const resolveQty = (defaultQty: number, maxQty: number, top4?: Top4InclusionInfo) => {
+    if (top4 && top4.avgQty > 0) {
+      return Math.min(maxQty, Math.max(1, Math.round(top4.avgQty)));
+    }
+    return defaultQty;
+  };
+
   // 1. Signature cards & Champion copies
   for (const legend of legends) {
     const sigs = pool.filter(
@@ -168,23 +272,28 @@ export function buildDeckRecommendations(
     );
     for (const sig of sigs) {
       markUsed(sig);
+      const top4 = getTop4Inclusion(sig, legends, allowedDomains, top4Meta);
       signaturesAndChamps.push({
         card: sig,
         category: 'signature',
-        suggestedQty: 3,
+        suggestedQty: resolveQty(3, 3, top4),
         maxQty: 3,
         reasons: [zh ? `專屬 Signature (${legend.tags.join('/')})` : `Signature for ${legend.tags.join('/')}`],
         score: 100,
+        top4,
       });
     }
   }
 
   if (champion) {
     markUsed(champion);
+    const top4 = getTop4Inclusion(champion, legends, allowedDomains, top4Meta);
+    // Top 4 stats count total copies including Chosen Champion; main deck max is 2 extra copies
+    const mainAvg = top4 ? Math.max(1, Math.round(top4.avgQty - 1)) : 2;
     signaturesAndChamps.push({
       card: champion,
       category: 'signature',
-      suggestedQty: 2,
+      suggestedQty: Math.min(2, mainAvg),
       maxQty: 2,
       reasons: [
         zh
@@ -192,6 +301,7 @@ export function buildDeckRecommendations(
           : 'Extra Main copies (max 3 incl. Chosen Champion)',
       ],
       score: 95,
+      top4,
     });
   }
 
@@ -206,18 +316,22 @@ export function buildDeckRecommendations(
     );
     for (const ac of altChamps) {
       markUsed(ac);
+      const top4 = getTop4Inclusion(ac, legends, allowedDomains, top4Meta);
       signaturesAndChamps.push({
         card: ac,
         category: 'signature',
-        suggestedQty: 2,
+        suggestedQty: resolveQty(2, 3, top4),
         maxQty: 3,
         reasons: [zh ? `同傳奇系列英雄` : `Matching Legend Champion`],
         score: 85,
+        top4,
       });
     }
   }
 
-  // 2. Synergy cards (Unit / Spell / Gear in allowedDomains)
+  signaturesAndChamps.sort(sortByTop4ThenScore);
+
+  // 2. Synergy cards (Unit / Spell / Gear in allowedDomains) + high Top 4 inclusion staples
   const mainPool = pool.filter((c) => {
     if (c.type !== 'Unit' && c.type !== 'Spell' && c.type !== 'Gear') return false;
     if (c.supertype === 'Token') return false;
@@ -237,6 +351,7 @@ export function buildDeckRecommendations(
   for (const card of mainPool) {
     let score = 0;
     const reasons: string[] = [];
+    const top4 = getTop4Inclusion(card, legends, allowedDomains, top4Meta);
 
     const sharedTags = card.tags.filter((tg) => anchorTags.has(tg));
     if (sharedTags.length > 0) {
@@ -254,7 +369,6 @@ export function buildDeckRecommendations(
       }
     }
 
-    // Bonus for spell-heavy legends recommending cheap spells, or gear legends recommending gears
     if (
       card.type === 'Spell' &&
       anchorMechanics.some((m) => m.id === 'spell') &&
@@ -267,31 +381,36 @@ export function buildDeckRecommendations(
       if (reasons.length === 0) reasons.push(zh ? '裝備主題' : 'Gear Synergy');
     }
 
+    // Boost & surface proven Top 4 Legend staples directly
+    if (top4 && top4.scope === 'legend' && top4.pct >= 30) {
+      score += Math.round(top4.pct * 0.65);
+      if (reasons.length === 0) {
+        reasons.push(zh ? 'Top 4 主流核心' : 'Top 4 Core Staple');
+      }
+    }
+
     if (score > 0) {
-      // Slightly prefer playable curve cards (energy 1-5)
       const e = card.energy ?? 3;
       if (e >= 1 && e <= 4) score += 6;
-      const suggestedQty = e <= 4 ? 3 : 2;
+      const defaultQty = e <= 4 ? 3 : 2;
       scoredSynergy.push({
         card,
         category: 'synergy',
-        suggestedQty,
+        suggestedQty: resolveQty(defaultQty, 3, top4),
         maxQty: 3,
         reasons,
         score,
+        top4,
       });
     }
   }
 
-  scoredSynergy.sort((a, b) => {
-    if (b.score !== a.score) return b.score - a.score;
-    return (a.card.energy ?? 99) - (b.card.energy ?? 99);
-  });
+  scoredSynergy.sort(sortByTop4ThenScore);
 
   const synergyCards = scoredSynergy.slice(0, 18);
   for (const item of synergyCards) markUsed(item.card);
 
-  // 3. Essentials & Curve Staples (balanced early units, removal/interaction, draw, finishers)
+  // 3. Essentials & Curve Staples
   const essentialCandidates = mainPool.filter((c) => !isUsed(c));
   const scoredEssentials: RecommendedCardItem[] = [];
 
@@ -300,6 +419,7 @@ export function buildDeckRecommendations(
     const reasons: string[] = [];
     const e = card.energy ?? 99;
     const txt = card.text.toLowerCase();
+    const top4 = getTop4Inclusion(card, legends, allowedDomains, top4Meta);
 
     if (card.type === 'Unit' && e <= 3) {
       const m = card.might ?? 0;
@@ -323,32 +443,51 @@ export function buildDeckRecommendations(
       reasons.push(zh ? '高戰力終結單位' : 'High-Might Finisher');
     }
 
+    if (top4 && top4.pct >= 25) {
+      score += Math.round(top4.pct * 0.45);
+      if (reasons.length === 0) {
+        reasons.push(
+          top4.scope === 'domain'
+            ? zh
+              ? `${top4.scopeLabel} 領域 Top 4 常用`
+              : `${top4.scopeLabel} Top 4 Staple`
+            : zh
+              ? 'Top 4 常用配置'
+              : 'Top 4 Staple'
+        );
+      }
+    }
+
     if (score > 0) {
+      const defaultQty = e <= 4 ? 3 : 2;
       scoredEssentials.push({
         card,
         category: 'essential',
-        suggestedQty: e <= 4 ? 3 : 2,
+        suggestedQty: resolveQty(defaultQty, 3, top4),
         maxQty: 3,
         reasons,
         score,
+        top4,
       });
     }
   }
 
-  // Interleave roles so user gets early units, spells, and finishers rather than all one type
-  scoredEssentials.sort((a, b) => b.score - a.score);
-  const early = scoredEssentials.filter((i) => i.card.type === 'Unit' && (i.card.energy ?? 99) <= 3).slice(0, 7);
+  scoredEssentials.sort(sortByTop4ThenScore);
+  const early = scoredEssentials
+    .filter((i) => i.card.type === 'Unit' && (i.card.energy ?? 99) <= 3)
+    .slice(0, 7);
   const spells = scoredEssentials.filter((i) => i.card.type === 'Spell').slice(0, 6);
-  const late = scoredEssentials.filter(
-    (i) => !early.includes(i) && !spells.includes(i)
-  ).slice(0, 5);
-  const essentialCards = [...early, ...spells, ...late];
+  const late = scoredEssentials
+    .filter((i) => !early.includes(i) && !spells.includes(i))
+    .slice(0, 5);
+  const essentialCards = [...early, ...spells, ...late].sort(sortByTop4ThenScore);
 
   // 4. Battlefields (max 1 per Battlefield)
   const bfCandidates = pool.filter((c) => c.type === 'Battlefield');
   const scoredBfs: RecommendedCardItem[] = bfCandidates.map((bf) => {
     let score = 10;
     const reasons: string[] = [];
+    const top4 = getTop4Inclusion(bf, legends, allowedDomains, top4Meta);
     const bfMechs = detectMechanics(bf.text);
     for (const m of bfMechs) {
       if (anchorMechanics.some((am) => am.id === m.id)) {
@@ -366,9 +505,10 @@ export function buildDeckRecommendations(
       maxQty: 1,
       reasons: reasons.slice(0, 2),
       score,
+      top4,
     };
   });
-  scoredBfs.sort((a, b) => b.score - a.score || a.card.name.localeCompare(b.card.name));
+  scoredBfs.sort(sortByTop4ThenScore);
   const battlefields = scoredBfs.slice(0, 9);
 
   // 5. Runes matching allowedDomains
@@ -378,14 +518,19 @@ export function buildDeckRecommendations(
       (allowedDomains.length === 0 ||
         c.domains.some((d) => allowedDomains.includes(d)))
   );
-  const runes: RecommendedCardItem[] = runePool.map((rc) => ({
-    card: rc,
-    category: 'rune',
-    suggestedQty: runePool.length > 0 ? Math.floor(12 / runePool.length) : 6,
-    maxQty: 12,
-    reasons: [zh ? '對應 Legend 領域符文' : 'Matches Legend Domain'],
-    score: 50,
-  }));
+  const runes: RecommendedCardItem[] = runePool.map((rc) => {
+    const top4 = getTop4Inclusion(rc, legends, allowedDomains, top4Meta);
+    const defaultQty = runePool.length > 0 ? Math.floor(12 / runePool.length) : 6;
+    return {
+      card: rc,
+      category: 'rune',
+      suggestedQty: resolveQty(defaultQty, 12, top4),
+      maxQty: 12,
+      reasons: [zh ? '對應 Legend 領域符文' : 'Matches Legend Domain'],
+      score: 50,
+      top4,
+    };
+  });
 
   return {
     signaturesAndChamps,
@@ -394,5 +539,7 @@ export function buildDeckRecommendations(
     battlefields,
     runes,
     detectedThemes,
+    top4LegendSamples: legendSamples,
+    top4TotalDecks: top4Meta?.totalTop4Decks ?? 0,
   };
 }

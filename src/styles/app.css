@@ -4058,3 +4058,103 @@ dialog.native-dialog::backdrop {
   justify-content: center;
   padding-block: 0.65rem 0.2rem;
 }
+
+/* ---------- Top 4 Inclusion % Badges & Bars ---------- */
+.top4-stat-row {
+  display: grid;
+  gap: 0.22rem;
+  margin-block: 0.15rem;
+}
+
+.top4-stat-row__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.4rem;
+  font-size: 0.72rem;
+  line-height: 1.2;
+}
+
+.top4-pct-label {
+  font-weight: 700;
+}
+
+.top4-avg-qty {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 0.68rem;
+  color: var(--text-muted);
+}
+
+.top4-bar {
+  block-size: 5px;
+  border-radius: 999px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border);
+  overflow: hidden;
+}
+
+.top4-bar__fill {
+  block-size: 100%;
+  border-radius: 999px;
+}
+
+.top4-badge--high {
+  --t4-color: #f59e0b;
+  --t4-bg: rgba(245, 158, 11, 0.18);
+  --t4-text: #f59e0b;
+}
+
+.top4-badge--mid {
+  --t4-color: #6366f1;
+  --t4-bg: rgba(99, 102, 241, 0.18);
+  --t4-text: var(--accent);
+}
+
+.top4-badge--low {
+  --t4-color: #64748b;
+  --t4-bg: rgba(100, 116, 139, 0.16);
+  --t4-text: var(--text-muted);
+}
+
+.top4-stat-row .top4-pct-label {
+  color: var(--t4-text);
+}
+
+.top4-stat-row .top4-bar__fill {
+  background: var(--t4-color);
+}
+
+.finder-card__top4 {
+  position: absolute;
+  inset-block-start: 4px;
+  inset-inline-start: 4px;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 0.67rem;
+  font-weight: 700;
+  padding: 0.12rem 0.36rem;
+  border-radius: 5px;
+  background: rgba(15, 23, 42, 0.86);
+  color: #fff;
+  border: 1px solid var(--t4-color, rgba(255, 255, 255, 0.25));
+}
+
+.finder-card__top4.top4-badge--high {
+  background: rgba(180, 83, 9, 0.92);
+  color: #fef3c7;
+}
+
+.finder-card__top4.top4-badge--mid {
+  background: rgba(67, 56, 202, 0.9);
+  color: #e0e7ff;
+}
+
+.top4-inline-pill {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 0.68rem;
+  font-weight: 700;
+  padding: 0.1rem 0.4rem;
+  border-radius: 999px;
+  background: var(--t4-bg);
+  color: var(--t4-text);
+  white-space: nowrap;
+}

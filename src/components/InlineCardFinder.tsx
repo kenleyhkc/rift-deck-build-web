@@ -17,12 +17,14 @@ import {
   Domain,
   Locale,
   RiftCard,
+  Top4MetaDataset,
 } from '../types/riftbound';
 import {
   cardMatchesDomains,
   deduplicateCanonicalCards,
   getCanonicalName,
 } from '../utils/rules';
+import { getTop4Inclusion } from '../utils/recommendations';
 import { matchesSearchQuery, rankCardResults } from '../utils/searchParser';
 import { DOMAIN_META, t } from '../utils/i18n';
 import { CostBadges, DomainPip } from './DomainBadge';
@@ -31,6 +33,8 @@ interface InlineCardFinderProps {
   open: boolean;
   onToggleOpen: () => void;
   allCards: RiftCard[];
+  top4Meta: Top4MetaDataset | null;
+  activeLegend: RiftCard | null;
   deck: Deck;
   cardMap: Map<string, RiftCard>;
   allowedDomains: Domain[];
@@ -63,6 +67,8 @@ export const InlineCardFinder: React.FC<InlineCardFinderProps> = ({
   open,
   onToggleOpen,
   allCards,
+  top4Meta,
+  activeLegend,
   deck,
   cardMap,
   allowedDomains,
@@ -84,6 +90,8 @@ export const InlineCardFinder: React.FC<InlineCardFinderProps> = ({
   const [hideAltArts, setHideAltArts] = useState(true);
   const [targetZone, setTargetZone] = useState<'main' | 'sideboard' | 'considering'>('main');
   const [displayMode, setDisplayMode] = useState<'grid' | 'list'>('grid');
+  const [sortBy, setSortBy] = useState<'top4' | 'energy' | 'name'>('top4');
+  const [top4Only, setTop4Only] = useState(false);
   const [limit, setLimit] = useState(48);
 
   // When Legend changes from none -> has domains, auto-default domain filter to 'Deck' if user hasn't picked a specific domain
@@ -149,6 +157,11 @@ export const InlineCardFinder: React.FC<InlineCardFinderProps> = ({
     [allCards, hideAltArts]
   );
 
+  const activeLegends = useMemo(
+    () => (activeLegend ? [activeLegend] : []),
+    [activeLegend]
+  );
+
   const filteredCards = useMemo(() => {
     let list = pool.filter((c) => {
       if (c.supertype === 'Token') return false;
@@ -183,6 +196,11 @@ export const InlineCardFinder: React.FC<InlineCardFinderProps> = ({
         return false;
       }
 
+      if (top4Only && top4Meta) {
+        const t4 = getTop4Inclusion(c, activeLegends, allowedDomains, top4Meta);
+        if (!t4 || t4.pct < 15) return false;
+      }
+
       return matchesSearchQuery(c, query, { hideTokens: true });
     });
 
@@ -195,9 +213,18 @@ export const InlineCardFinder: React.FC<InlineCardFinderProps> = ({
           const bm = b.tags.some((tg) => legendTags.includes(tg)) ? 0 : 1;
           if (am !== bm) return am - bm;
         }
-        const ea = a.energy ?? 99;
-        const eb = b.energy ?? 99;
-        if (ea !== eb) return ea - eb;
+        if (sortBy === 'top4' && top4Meta) {
+          const ta = getTop4Inclusion(a, activeLegends, allowedDomains, top4Meta);
+          const tb = getTop4Inclusion(b, activeLegends, allowedDomains, top4Meta);
+          const pa = ta ? (ta.scope === 'legend' ? ta.pct + 1000 : ta.pct) : -1;
+          const pb = tb ? (tb.scope === 'legend' ? tb.pct + 1000 : tb.pct) : -1;
+          if (pb !== pa) return pb - pa;
+        }
+        if (sortBy === 'energy' || sortBy === 'top4') {
+          const ea = a.energy ?? 99;
+          const eb = b.energy ?? 99;
+          if (ea !== eb) return ea - eb;
+        }
         return a.name.localeCompare(b.name);
       });
     }
@@ -209,6 +236,10 @@ export const InlineCardFinder: React.FC<InlineCardFinderProps> = ({
     domainFilter,
     energyFilter,
     setFilter,
+    top4Only,
+    top4Meta,
+    activeLegends,
+    sortBy,
     allowedDomains,
     query,
     legendTags,
@@ -256,6 +287,7 @@ export const InlineCardFinder: React.FC<InlineCardFinderProps> = ({
     typeFilter !== 'All' ||
     energyFilter !== 'All' ||
     setFilter !== 'All' ||
+    top4Only ||
     (allowedDomains.length > 0 ? domainFilter !== 'Deck' : domainFilter !== 'All');
 
   const resetFilters = () => {
@@ -264,6 +296,7 @@ export const InlineCardFinder: React.FC<InlineCardFinderProps> = ({
     setDomainFilter(allowedDomains.length > 0 ? 'Deck' : 'All');
     setEnergyFilter('All');
     setSetFilter('All');
+    setTop4Only(false);
     setLimit(48);
   };
 
@@ -397,6 +430,30 @@ export const InlineCardFinder: React.FC<InlineCardFinderProps> = ({
           ))}
         </select>
 
+        <select
+          className="finder-set-select"
+          aria-label="Sort cards"
+          value={sortBy}
+          onChange={(e) => setSortBy(e.target.value as 'top4' | 'energy' | 'name')}
+        >
+          {top4Meta && <option value="top4">{t(locale, 'finderSortTop4')}</option>}
+          <option value="energy">{t(locale, 'finderSortEnergy')}</option>
+          <option value="name">{t(locale, 'finderSortName')}</option>
+        </select>
+
+        {top4Meta && (
+          <button
+            type="button"
+            className={`filter-pill ${top4Only ? 'is-active' : ''}`}
+            onClick={() => {
+              setTop4Only((v) => !v);
+              setLimit(48);
+            }}
+          >
+            {t(locale, 'top4OnlyChip')}
+          </button>
+        )}
+
         <label className="chip-toggle">
           <input
             type="checkbox"
@@ -524,6 +581,14 @@ export const InlineCardFinder: React.FC<InlineCardFinderProps> = ({
               const isMaxed =
                 (isBattlefield && info.total >= 1) ||
                 (!isLegendOrChamp && target !== 'rune' && target !== 'considering' && info.total >= 3);
+              const top4 = getTop4Inclusion(card, activeLegends, allowedDomains, top4Meta);
+              const top4Tier = top4
+                ? top4.pct >= 75
+                  ? 'high'
+                  : top4.pct >= 40
+                    ? 'mid'
+                    : 'low'
+                : null;
 
               return (
                 <div
@@ -537,6 +602,16 @@ export const InlineCardFinder: React.FC<InlineCardFinderProps> = ({
                       <img src={card.imageUrl} alt={card.name} loading="lazy" />
                     ) : (
                       <div className="finder-card__fallback">{card.name}</div>
+                    )}
+                    {top4 && top4Tier && (
+                      <span
+                        className={`finder-card__top4 top4-badge--${top4Tier}`}
+                        title={`${top4.pct}% (${top4.count}/${top4.sampleSize} ${
+                          top4.scope === 'domain' ? `${top4.scopeLabel} ` : ''
+                        }Top 4s · avg ${top4.avgQty}x)`}
+                      >
+                        {top4.pct}%{top4.scope === 'domain' ? ' Dom' : ' T4'}
+                      </span>
                     )}
                     {info.total > 0 && (
                       <span className="finder-card__qty-badge">
@@ -627,6 +702,14 @@ export const InlineCardFinder: React.FC<InlineCardFinderProps> = ({
             {visibleCards.map((card) => {
               const info = getQtyInfo(card);
               const target = resolveAutoZone(card);
+              const top4 = getTop4Inclusion(card, activeLegends, allowedDomains, top4Meta);
+              const top4Tier = top4
+                ? top4.pct >= 75
+                  ? 'high'
+                  : top4.pct >= 40
+                    ? 'mid'
+                    : 'low'
+                : null;
               return (
                 <div
                   key={card.id}
@@ -643,6 +726,14 @@ export const InlineCardFinder: React.FC<InlineCardFinderProps> = ({
                     <span className="finder-list-row__name" title={card.name}>
                       {card.name}
                     </span>
+                    {top4 && top4Tier && (
+                      <span
+                        className={`top4-inline-pill top4-badge--${top4Tier}`}
+                        title={`${top4.count}/${top4.sampleSize} Top 4s · avg ${top4.avgQty}x`}
+                      >
+                        {top4.pct}% {top4.scope === 'domain' ? `${top4.scopeLabel} T4` : 'Top 4'}
+                      </span>
+                    )}
                     <span className="muted-text">{card.type}</span>
                   </div>
 
