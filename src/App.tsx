@@ -1136,6 +1136,15 @@ export function App() {
                       });
                     }}
                     onAutoFillRunes={handleAutoFillRunes}
+                    showFinder={showInlineFinder}
+                    onJumpToFinder={() => {
+                      if (!showInlineFinder) setShowInlineFinder(true);
+                      requestAnimationFrame(() => {
+                        document
+                          .getElementById('inline-card-finder')
+                          ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                      });
+                    }}
                   />
                 </div>
               </div>

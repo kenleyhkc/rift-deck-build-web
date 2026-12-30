@@ -8,6 +8,7 @@ import {
   Layers,
   Minus,
   Plus,
+  SlidersHorizontal,
   Sparkles,
   Table as TableIcon,
   Tag,
@@ -62,6 +63,8 @@ interface DeckWorkspaceProps {
   onClearZoneSlot: (zone: 'legend' | 'champion') => void;
   onOpenZonePicker: (target: 'legend' | 'champion' | 'battlefield' | 'rune') => void;
   onAutoFillRunes: () => void;
+  showFinder?: boolean;
+  onJumpToFinder?: () => void;
 }
 
 export const DeckWorkspace: React.FC<DeckWorkspaceProps> = ({
@@ -85,6 +88,8 @@ export const DeckWorkspace: React.FC<DeckWorkspaceProps> = ({
   onClearZoneSlot,
   onOpenZonePicker,
   onAutoFillRunes,
+  showFinder,
+  onJumpToFinder,
 }) => {
   const [showSideboard, setShowSideboard] = useState(true);
   const [showConsidering, setShowConsidering] = useState(true);
@@ -529,6 +534,24 @@ export const DeckWorkspace: React.FC<DeckWorkspaceProps> = ({
         </div>
 
         <div className="deck-toolbar__controls">
+          {onJumpToFinder && (
+            <button
+              type="button"
+              className={`btn btn--xs ${showFinder ? 'btn--accent' : 'btn--primary'}`}
+              onClick={onJumpToFinder}
+            >
+              <SlidersHorizontal size={13} />
+              <span>
+                {locale === 'zh-Hant'
+                  ? showFinder
+                    ? '搜卡篩選'
+                    : '展開搜卡篩選'
+                  : showFinder
+                    ? 'Filters'
+                    : 'Open Filters'}
+              </span>
+            </button>
+          )}
           <div className="segmented-group" role="group" aria-label={t(locale, 'viewMode')}>
             <button
               type="button"

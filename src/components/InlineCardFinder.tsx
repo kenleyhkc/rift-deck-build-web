@@ -316,7 +316,7 @@ export const InlineCardFinder: React.FC<InlineCardFinderProps> = ({
 
   if (!open) {
     return (
-      <div className="finder-collapsed-bar">
+      <div id="inline-card-finder" className="finder-collapsed-bar">
         <button
           type="button"
           className="finder-collapsed-btn"
@@ -332,7 +332,7 @@ export const InlineCardFinder: React.FC<InlineCardFinderProps> = ({
   }
 
   return (
-    <section className="finder-panel" aria-label={t(locale, 'finderTitle')}>
+    <section id="inline-card-finder" className="finder-panel" aria-label={t(locale, 'finderTitle')}>
       {/* Header */}
       <header className="finder-header">
         <div className="finder-header__left">
