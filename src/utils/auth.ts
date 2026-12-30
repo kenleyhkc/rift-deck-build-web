@@ -12,6 +12,9 @@ export interface StoredUser {
   displayName: string;
   passwordHash: string;
   salt: string;
+  recoveryHash?: string;
+  securityQuestion?: string;
+  securityAnswerHash?: string;
   createdAt: string;
 }
 
@@ -27,11 +30,24 @@ export type AuthErrorCode =
   | 'password_too_short'
   | 'password_mismatch'
   | 'username_taken'
-  | 'invalid_credentials';
+  | 'invalid_credentials'
+  | 'user_not_found'
+  | 'recovery_mismatch';
 
 export type AuthResult =
-  | { ok: true; user: AuthUser }
+  | { ok: true; user: AuthUser; recoveryKey?: string }
   | { ok: false; error: AuthErrorCode };
+
+export type RecoveryChallenge =
+  | {
+      found: true;
+      username: string;
+      hasSecurityQuestion: boolean;
+      securityQuestion?: string;
+      hasRecoveryKey: boolean;
+      isLegacyNoRecovery: boolean;
+    }
+  | { found: false };
 
 function loadUsers(): StoredUser[] {
   try {
@@ -83,6 +99,30 @@ function createSalt(): string {
   return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
 }
 
+function createRecoveryKey(): string {
+  const chars = '23456789ABCDEFGHJKLMNPQRSTUVWXYZ';
+  let part1 = '';
+  let part2 = '';
+  if (typeof crypto !== 'undefined' && crypto.getRandomValues) {
+    const bytes = new Uint8Array(8);
+    crypto.getRandomValues(bytes);
+    for (let i = 0; i < 4; i++) part1 += chars[bytes[i] % chars.length];
+    for (let i = 4; i < 8; i++) part2 += chars[bytes[i] % chars.length];
+  } else {
+    for (let i = 0; i < 4; i++) part1 += chars[Math.floor(Math.random() * chars.length)];
+    for (let i = 0; i < 4; i++) part2 += chars[Math.floor(Math.random() * chars.length)];
+  }
+  return `RF-${part1}-${part2}`;
+}
+
+function normalizeRecoveryInput(raw: string): string {
+  return raw.trim().toUpperCase().replace(/\s+/g, '');
+}
+
+function normalizeSecurityAnswer(raw: string): string {
+  return raw.trim().toLowerCase().replace(/\s+/g, ' ');
+}
+
 export function getCurrentUser(): AuthUser | null {
   try {
     const userId = localStorage.getItem(STORAGE_SESSION_KEY);
@@ -104,6 +144,8 @@ export async function registerUser(opts: {
   displayName?: string;
   password: string;
   confirmPassword: string;
+  securityQuestion?: string;
+  securityAnswer?: string;
 }): Promise<AuthResult> {
   const username = opts.username.trim();
   const displayName = (opts.displayName ?? '').trim() || username;
@@ -130,12 +172,22 @@ export async function registerUser(opts: {
 
   const salt = createSalt();
   const passwordHash = await hashPassword(password, salt);
+  const recoveryKey = createRecoveryKey();
+  const recoveryHash = await hashPassword(normalizeRecoveryInput(recoveryKey), salt);
+
+  const sq = (opts.securityQuestion ?? '').trim();
+  const sa = normalizeSecurityAnswer(opts.securityAnswer ?? '');
+  const securityAnswerHash = sq && sa ? await hashPassword(sa, salt) : undefined;
+
   const newUser: StoredUser = {
     id: `user-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
     username,
     displayName,
     passwordHash,
     salt,
+    recoveryHash,
+    securityQuestion: sq && sa ? sq : undefined,
+    securityAnswerHash,
     createdAt: new Date().toISOString(),
   };
 
@@ -153,6 +205,7 @@ export async function registerUser(opts: {
       username: newUser.username,
       displayName: newUser.displayName,
     },
+    recoveryKey,
   };
 }
 
@@ -190,6 +243,135 @@ export async function loginUser(
       username: found.username,
       displayName: found.displayName,
     },
+  };
+}
+
+export function getRecoveryChallenge(usernameInput: string): RecoveryChallenge {
+  const normalized = usernameInput.trim().toLowerCase();
+  if (!normalized) return { found: false };
+  const found = loadUsers().find((u) => u.username.toLowerCase() === normalized);
+  if (!found) return { found: false };
+
+  const hasSecurityQuestion = Boolean(found.securityQuestion && found.securityAnswerHash);
+  const hasRecoveryKey = Boolean(found.recoveryHash);
+  return {
+    found: true,
+    username: found.username,
+    hasSecurityQuestion,
+    securityQuestion: found.securityQuestion,
+    hasRecoveryKey,
+    isLegacyNoRecovery: !hasSecurityQuestion && !hasRecoveryKey,
+  };
+}
+
+export async function resetUserPassword(opts: {
+  username: string;
+  verificationInput?: string;
+  newPassword: string;
+  confirmPassword: string;
+}): Promise<AuthResult> {
+  const username = opts.username.trim();
+  if (!username || !opts.newPassword) {
+    return { ok: false, error: 'empty_fields' };
+  }
+  if (opts.newPassword.length < 4) {
+    return { ok: false, error: 'password_too_short' };
+  }
+  if (opts.newPassword !== opts.confirmPassword) {
+    return { ok: false, error: 'password_mismatch' };
+  }
+
+  const users = loadUsers();
+  const normalized = username.toLowerCase();
+  const idx = users.findIndex((u) => u.username.toLowerCase() === normalized);
+  if (idx === -1) {
+    return { ok: false, error: 'user_not_found' };
+  }
+
+  const target = users[idx];
+  const hasSecurity = Boolean(target.securityAnswerHash);
+  const hasKey = Boolean(target.recoveryHash);
+
+  if (hasSecurity || hasKey) {
+    const rawVer = opts.verificationInput ?? '';
+    if (!rawVer.trim()) {
+      return { ok: false, error: 'recovery_mismatch' };
+    }
+
+    let verified = false;
+    if (hasKey) {
+      const candidateKey = normalizeRecoveryInput(rawVer);
+      const dashedKey =
+        !candidateKey.includes('-') && candidateKey.startsWith('RF') && candidateKey.length === 10
+          ? `RF-${candidateKey.slice(2, 6)}-${candidateKey.slice(6, 10)}`
+          : candidateKey;
+      const keyHash = await hashPassword(dashedKey, target.salt);
+      if (keyHash === target.recoveryHash) verified = true;
+    }
+
+    if (!verified && hasSecurity) {
+      const ansHash = await hashPassword(normalizeSecurityAnswer(rawVer), target.salt);
+      if (ansHash === target.securityAnswerHash) verified = true;
+    }
+
+    if (!verified) {
+      return { ok: false, error: 'recovery_mismatch' };
+    }
+  }
+
+  const nextSalt = createSalt();
+  const nextPasswordHash = await hashPassword(opts.newPassword, nextSalt);
+  const nextRecoveryKey = createRecoveryKey();
+  const nextRecoveryHash = await hashPassword(
+    normalizeRecoveryInput(nextRecoveryKey),
+    nextSalt
+  );
+
+  // Preserve security question/answer if user provided it via recovery; re-hash answer if verified by answer
+  let nextSecurityAnswerHash = target.securityAnswerHash;
+  if (target.securityAnswerHash && opts.verificationInput) {
+    const ansHashOld = await hashPassword(
+      normalizeSecurityAnswer(opts.verificationInput),
+      target.salt
+    );
+    if (ansHashOld === target.securityAnswerHash) {
+      nextSecurityAnswerHash = await hashPassword(
+        normalizeSecurityAnswer(opts.verificationInput),
+        nextSalt
+      );
+    } else {
+      // Old salt was used to hash the answer, so keep security question cleared if reset via recovery key
+      nextSecurityAnswerHash = undefined;
+    }
+  }
+
+  const updated: StoredUser = {
+    ...target,
+    salt: nextSalt,
+    passwordHash: nextPasswordHash,
+    recoveryHash: nextRecoveryHash,
+    securityQuestion: nextSecurityAnswerHash ? target.securityQuestion : undefined,
+    securityAnswerHash: nextSecurityAnswerHash,
+  };
+
+  const nextUsers = [...users];
+  nextUsers[idx] = updated;
+  saveUsers(nextUsers);
+
+  try {
+    localStorage.setItem(STORAGE_SESSION_KEY, updated.id);
+  } catch {
+    // ignore
+  }
+
+  return {
+    ok: true,
+    user: {
+      id: updated.id,
+      username: updated.username,
+      displayName: updated.displayName,
+    },
+    recoveryKey: nextRecoveryKey,
   };
 }
 
