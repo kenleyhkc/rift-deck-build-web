@@ -1,10 +1,10 @@
-const CACHE_VERSION = '2027-01-01T12-20-35-758Z';
+const CACHE_VERSION = '2027-01-01T14-31-38-101Z';
 const APP_CACHE = `riftfield-app-${CACHE_VERSION}`;
 const IMAGE_CACHE = 'riftfield-card-images-v1';
 const PRECACHE_URLS = [
   "./",
-  "./assets/index-8KhYa30-.css",
-  "./assets/index-CtXUozHu.js",
+  "./assets/index-BtFov1hf.css",
+  "./assets/index-CMU6COlr.js",
   "./data/cards.json",
   "./data/top4-meta.json",
   "./icons/apple-touch-icon.png",

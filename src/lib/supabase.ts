@@ -192,11 +192,11 @@ export async function saveCloudDecks(
   supabaseUserId: string,
   decks: Deck[],
   activeDeckId: string
-): Promise<void> {
+): Promise<boolean> {
   try {
     const cleanId = supabaseUserId.replace(/^sb-/, '');
     const supabase = getSupabaseClient();
-    await supabase.from('user_decks').upsert(
+    const { error } = await supabase.from('user_decks').upsert(
       {
         user_id: cleanId,
         decks,
@@ -205,7 +205,9 @@ export async function saveCloudDecks(
       },
       { onConflict: 'user_id' }
     );
+    return !error;
   } catch {
     // fail quietly so offline PWA deck editing keeps working
+    return false;
   }
 }

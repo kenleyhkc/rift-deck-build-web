@@ -438,6 +438,43 @@ textarea {
   flex-wrap: wrap;
 }
 
+.save-status-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  padding: 0.2rem 0.55rem;
+  border-radius: 999px;
+  font-size: 0.74rem;
+  font-weight: 600;
+  border: 1px solid var(--border);
+  background: var(--bg-elevated);
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+
+.save-status-pill.is-saved {
+  color: var(--success);
+  border-color: rgba(34, 197, 94, 0.32);
+  background: rgba(34, 197, 94, 0.08);
+}
+
+.save-status-pill.is-saving {
+  color: var(--accent);
+  border-color: rgba(99, 102, 241, 0.35);
+  background: var(--accent-soft);
+}
+
+.save-status-pill.is-dirty,
+.save-status-pill.is-error {
+  color: #d97706;
+  border-color: rgba(245, 158, 11, 0.4);
+  background: rgba(245, 158, 11, 0.12);
+}
+
+.spin-icon {
+  animation: spin 0.9s linear infinite;
+}
+
 /* Sub-nav Tabs */
 .deck-tabs {
   display: flex;

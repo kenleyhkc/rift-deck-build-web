@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
   BookOpen,
+  Check,
   CheckCircle2,
   Compass,
   CopyPlus,
@@ -9,12 +10,14 @@ import {
   FileCode2,
   FolderOpen,
   Globe,
+  Loader2,
   LogIn,
   LogOut,
   Monitor,
   Moon,
   Play,
   Plus,
+  Save,
   Search,
   Smartphone,
   Sun,
@@ -77,6 +80,11 @@ import {
   mapSupabaseUser,
   saveCloudDecks,
 } from './lib/supabase';
+import {
+  formatSavedClock,
+  persistDeckChangesNow,
+  SaveStatus,
+} from './utils/deckSave';
 
 const STORAGE_LOCALE_KEY = 'riftfield-locale-v1';
 const STORAGE_THEME_KEY = 'riftfield-color-scheme';
@@ -109,6 +117,13 @@ export function App() {
     const initialDecks = loadDecksForUser(uid);
     return loadActiveDeckIdForUser(uid, initialDecks);
   });
+  const [saveStatus, setSaveStatus] = useState<SaveStatus>('saved');
+  const [lastSavedAt, setLastSavedAt] = useState<string | null>(null);
+  const decksRef = useRef<Deck[]>(decks);
+  decksRef.current = decks;
+  const activeDeckIdRef = useRef<string>(activeDeckId);
+  activeDeckIdRef.current = activeDeckId;
+  const cloudDebounceRef = useRef<number | null>(null);
 
   const [locale, setLocale] = useState<Locale>(() => {
     try {
@@ -260,14 +275,63 @@ export function App() {
       });
   }, []);
 
-  // Persist decks, locale, theme
+  // Persist decks locally immediately and sync to Supabase Cloud with flush support
   useEffect(() => {
     saveDecksForUser(currentUser?.id ?? null, decks);
-  }, [decks, currentUser]);
-
-  useEffect(() => {
     saveActiveDeckIdForUser(currentUser?.id ?? null, activeDeckId);
-  }, [activeDeckId, currentUser]);
+
+    const uid = currentUser?.id;
+    if (!isCloudUserId(uid) || !uid) {
+      setSaveStatus('saved');
+      setLastSavedAt(new Date().toISOString());
+      return;
+    }
+
+    if (cloudDebounceRef.current !== null) {
+      window.clearTimeout(cloudDebounceRef.current);
+    }
+    cloudDebounceRef.current = window.setTimeout(() => {
+      cloudDebounceRef.current = null;
+      setSaveStatus('saving');
+      void saveCloudDecks(uid, decksRef.current, activeDeckIdRef.current).then((ok) => {
+        setSaveStatus(ok ? 'saved' : 'error');
+        if (ok) setLastSavedAt(new Date().toISOString());
+      });
+    }, 450);
+
+    return () => {
+      if (cloudDebounceRef.current !== null) {
+        window.clearTimeout(cloudDebounceRef.current);
+        cloudDebounceRef.current = null;
+      }
+    };
+  }, [decks, activeDeckId, currentUser]);
+
+  // Flush unsaved/debounced cloud changes if user hides or leaves the page
+  useEffect(() => {
+    const flushOnLeave = () => {
+      const uid = currentUserRef.current?.id ?? null;
+      saveDecksForUser(uid, decksRef.current);
+      saveActiveDeckIdForUser(uid, activeDeckIdRef.current);
+      if (isCloudUserId(uid) && uid) {
+        if (cloudDebounceRef.current !== null) {
+          window.clearTimeout(cloudDebounceRef.current);
+          cloudDebounceRef.current = null;
+        }
+        void saveCloudDecks(uid, decksRef.current, activeDeckIdRef.current);
+      }
+    };
+
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'hidden') flushOnLeave();
+    };
+    window.addEventListener('pagehide', flushOnLeave);
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    return () => {
+      window.removeEventListener('pagehide', flushOnLeave);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+    };
+  }, []);
 
   // Sync OAuth session (Google / Discord via Supabase Auth)
   useEffect(() => {
@@ -390,15 +454,7 @@ export function App() {
     };
   }, []);
 
-  // Debounced cloud backup for Google / Discord signed-in accounts
-  useEffect(() => {
-    const uid = currentUser?.id;
-    if (!isCloudUserId(uid) || !uid) return;
-    const timer = window.setTimeout(() => {
-      void saveCloudDecks(uid, decks, activeDeckId);
-    }, 600);
-    return () => window.clearTimeout(timer);
-  }, [decks, activeDeckId, currentUser]);
+  // Debounced cloud backup handled in unified persistence effect above
 
   useEffect(() => {
     try {
@@ -482,6 +538,9 @@ export function App() {
 
   const updateActiveDeck = (updater: (d: Deck) => Deck) => {
     if (!activeDeck) return;
+    if (isCloudUserId(currentUserRef.current?.id)) {
+      setSaveStatus('dirty');
+    }
     setDecks((prev) =>
       prev.map((d) =>
         d.id === activeDeck.id
@@ -490,6 +549,79 @@ export function App() {
       )
     );
   };
+
+  const flushCurrentSave = async (opts?: {
+    nextDecks?: Deck[];
+    nextActiveDeckId?: string;
+    showToastFeedback?: boolean;
+    deckLabel?: string;
+  }) => {
+    if (cloudDebounceRef.current !== null) {
+      window.clearTimeout(cloudDebounceRef.current);
+      cloudDebounceRef.current = null;
+    }
+    const uid = currentUserRef.current?.id ?? null;
+    const targetDecks = opts?.nextDecks ?? decksRef.current;
+    const targetActiveId = opts?.nextActiveDeckId ?? activeDeckIdRef.current;
+
+    if (isCloudUserId(uid)) {
+      setSaveStatus('saving');
+    }
+    const result = await persistDeckChangesNow({
+      userId: uid,
+      decks: targetDecks,
+      activeDeckId: targetActiveId,
+      saveLocal: saveDecksForUser,
+      saveActiveLocal: saveActiveDeckIdForUser,
+      saveCloud: saveCloudDecks,
+    });
+    setSaveStatus(result.ok ? 'saved' : 'error');
+    if (result.ok) {
+      setLastSavedAt(result.savedAt);
+    }
+
+    if (opts?.showToastFeedback) {
+      const name = opts.deckLabel || activeDeck?.name || 'Deck';
+      showToast(
+        locale === 'zh-Hant'
+          ? result.syncedCloud
+            ? `已儲存「${name}」並同步雲端`
+            : `已儲存「${name}」`
+          : result.syncedCloud
+            ? `Saved "${name}" & synced to cloud`
+            : `Saved "${name}"`
+      );
+    }
+  };
+
+  const handleManualSaveDeck = async () => {
+    if (!activeDeck) return;
+    const now = new Date().toISOString();
+    const nextDecks = decksRef.current.map((d) =>
+      d.id === activeDeck.id ? { ...d, updatedAt: now } : d
+    );
+    decksRef.current = nextDecks;
+    setDecks(nextDecks);
+    await flushCurrentSave({
+      nextDecks,
+      nextActiveDeckId: activeDeck.id,
+      showToastFeedback: true,
+      deckLabel: activeDeck.name,
+    });
+  };
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 's') {
+        if (pageView === 'builder' && activeDeck) {
+          e.preventDefault();
+          void handleManualSaveDeck();
+        }
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  });
 
   const adjustZoneList = (
     list: DeckEntry[],
@@ -715,6 +847,7 @@ export function App() {
 
   const handleOpenDeck = (id: string) => {
     const target = decks.find((d) => d.id === id);
+    void flushCurrentSave({ nextActiveDeckId: id });
     setActiveDeckId(id);
     setPageView('builder');
     setActiveTab('decklist');
@@ -772,6 +905,9 @@ export function App() {
 
   const handleLogout = async () => {
     const wasCloud = isCloudUserId(currentUser?.id);
+    if (wasCloud) {
+      await flushCurrentSave();
+    }
     logoutUser();
     if (wasCloud) {
       try {
@@ -857,9 +993,12 @@ export function App() {
               type="button"
               className={`btn btn--ghost btn--sm ${pageView === 'my-decks' ? 'is-nav-active' : ''}`}
               aria-current={pageView === 'my-decks' ? 'page' : undefined}
-              onClick={() =>
-                setPageView((v) => (v === 'my-decks' ? 'builder' : 'my-decks'))
-              }
+              onClick={() => {
+                if (pageView === 'builder') {
+                  void flushCurrentSave();
+                }
+                setPageView((v) => (v === 'my-decks' ? 'builder' : 'my-decks'));
+              }}
             >
               <FolderOpen size={15} />
               <span>
@@ -1100,10 +1239,61 @@ export function App() {
                       </div>
                     )}
                   </div>
+
+                  <span
+                    className={`save-status-pill is-${saveStatus}`}
+                    title={lastSavedAt ? `Last saved ${lastSavedAt}` : undefined}
+                  >
+                    {saveStatus === 'saving' ? (
+                      <Loader2 size={12} className="spin-icon" />
+                    ) : (
+                      <Check size={12} />
+                    )}
+                    <span>
+                      {saveStatus === 'saving'
+                        ? t(locale, 'saveStatusSaving')
+                        : saveStatus === 'dirty'
+                          ? t(locale, 'saveStatusDirty')
+                          : saveStatus === 'error'
+                            ? t(locale, 'saveStatusOffline')
+                            : isCloudUserId(currentUser?.id)
+                              ? t(locale, 'saveStatusCloudSynced')
+                              : t(locale, 'saveStatusSaved')}
+                      {saveStatus === 'saved' && lastSavedAt
+                        ? ` · ${formatSavedClock(lastSavedAt)}`
+                        : ''}
+                    </span>
+                  </span>
                 </div>
               </div>
 
               <div className="deck-banner__actions">
+                <button
+                  type="button"
+                  className={`btn btn--sm ${
+                    saveStatus === 'dirty' || saveStatus === 'error'
+                      ? 'btn--primary'
+                      : 'btn--secondary'
+                  }`}
+                  disabled={saveStatus === 'saving'}
+                  onClick={() => void handleManualSaveDeck()}
+                  title={locale === 'zh-Hant' ? '立即儲存 (Ctrl/Cmd + S)' : 'Save now (Ctrl/Cmd + S)'}
+                >
+                  {saveStatus === 'saving' ? (
+                    <Loader2 size={15} className="spin-icon" />
+                  ) : saveStatus === 'dirty' || saveStatus === 'error' ? (
+                    <Save size={15} />
+                  ) : (
+                    <Check size={15} />
+                  )}
+                  <span>
+                    {saveStatus === 'saving'
+                      ? t(locale, 'saveDeckSavingBtn')
+                      : saveStatus === 'dirty' || saveStatus === 'error'
+                        ? t(locale, 'saveDeckBtn')
+                        : t(locale, 'saveDeckSavedBtn')}
+                  </span>
+                </button>
                 <button
                   type="button"
                   className="btn btn--secondary btn--sm"
