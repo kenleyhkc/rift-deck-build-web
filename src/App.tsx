@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
   BookOpen,
@@ -63,12 +63,20 @@ import { AuthDialog } from './components/AuthDialog';
 import {
   AuthUser,
   getCurrentUser,
+  isCloudUserId,
   loadActiveDeckIdForUser,
   loadDecksForUser,
   logoutUser,
   saveActiveDeckIdForUser,
   saveDecksForUser,
 } from './utils/auth';
+import {
+  consumeOAuthGuestImportFlag,
+  getSupabaseClient,
+  loadCloudDecks,
+  mapSupabaseUser,
+  saveCloudDecks,
+} from './lib/supabase';
 
 const STORAGE_LOCALE_KEY = 'riftfield-locale-v1';
 const STORAGE_THEME_KEY = 'riftfield-color-scheme';
@@ -89,6 +97,10 @@ export function App() {
   const [loadError, setLoadError] = useState<string | null>(null);
 
   const [currentUser, setCurrentUser] = useState<AuthUser | null>(getCurrentUser);
+  const [oauthError, setOauthError] = useState<string | null>(null);
+  const [avatarFailed, setAvatarFailed] = useState(false);
+  const currentUserRef = useRef<AuthUser | null>(currentUser);
+  currentUserRef.current = currentUser;
   const [decks, setDecks] = useState<Deck[]>(() =>
     loadDecksForUser(getCurrentUser()?.id ?? null)
   );
@@ -117,6 +129,8 @@ export function App() {
     }
     return 'system';
   });
+  const localeRef = useRef<Locale>(locale);
+  localeRef.current = locale;
 
   const [pageView, setPageView] = useState<PageView>('builder');
   const [activeTab, setActiveTab] = useState<ActiveTab>('decklist');
@@ -254,6 +268,137 @@ export function App() {
   useEffect(() => {
     saveActiveDeckIdForUser(currentUser?.id ?? null, activeDeckId);
   }, [activeDeckId, currentUser]);
+
+  // Sync OAuth session (Google / Discord via Supabase Auth)
+  useEffect(() => {
+    let active = true;
+    const supabase = getSupabaseClient();
+
+    const searchParams = new URLSearchParams(window.location.search);
+    const hashParams = new URLSearchParams(window.location.hash.replace(/^#/, ''));
+    const hadOAuthCode =
+      searchParams.has('code') || hashParams.has('access_token');
+    const urlErrorDesc =
+      searchParams.get('error_description') ||
+      hashParams.get('error_description') ||
+      searchParams.get('error') ||
+      hashParams.get('error');
+
+    if (urlErrorDesc) {
+      setOauthError(urlErrorDesc);
+      setShowAuthModal(true);
+      window.history.replaceState(null, '', window.location.pathname);
+    }
+
+    const applyCloudSession = async (
+      mappedUser: AuthUser,
+      isFreshSignIn: boolean
+    ) => {
+      if (!active) return;
+      const alreadyActive = currentUserRef.current?.id === mappedUser.id;
+      if (alreadyActive && !isFreshSignIn) return;
+
+      const importGuest = consumeOAuthGuestImportFlag();
+      const localUserDecks = loadDecksForUser(mappedUser.id);
+      const cloudData = await loadCloudDecks(mappedUser.id);
+      if (!active) return;
+
+      let nextDecks =
+        cloudData && cloudData.decks.length > 0 ? cloudData.decks : localUserDecks;
+
+      if (importGuest) {
+        const guestCreated = loadDecksForUser(null).filter((d) => !isSampleDeck(d));
+        if (guestCreated.length > 0) {
+          const existingIds = new Set(nextDecks.map((d) => d.id));
+          const toAdd = guestCreated.filter((d) => !existingIds.has(d.id));
+          if (toAdd.length > 0) {
+            nextDecks = [...toAdd, ...nextDecks];
+          }
+        }
+      }
+
+      const nextActiveId =
+        cloudData?.activeDeckId && nextDecks.some((d) => d.id === cloudData.activeDeckId)
+          ? cloudData.activeDeckId
+          : loadActiveDeckIdForUser(mappedUser.id, nextDecks);
+
+      saveDecksForUser(mappedUser.id, nextDecks);
+      saveActiveDeckIdForUser(mappedUser.id, nextActiveId);
+      if (importGuest || (!cloudData && nextDecks.some((d) => !isSampleDeck(d)))) {
+        void saveCloudDecks(mappedUser.id, nextDecks, nextActiveId);
+      }
+
+      setCurrentUser(mappedUser);
+      setAvatarFailed(false);
+      setDecks(nextDecks);
+      setActiveDeckId(nextActiveId);
+      setPreviewState({ card: null });
+      setOauthError(null);
+      setShowAuthModal(false);
+
+      if (
+        window.location.search.includes('code=') ||
+        window.location.hash.includes('access_token=')
+      ) {
+        window.history.replaceState(null, '', window.location.pathname);
+      }
+
+      if (isFreshSignIn || hadOAuthCode) {
+        const providerName =
+          mappedUser.provider === 'google'
+            ? 'Google'
+            : mappedUser.provider === 'discord'
+              ? 'Discord'
+              : 'Riftfield';
+        const isZh = localeRef.current === 'zh-Hant';
+        const msg = isZh
+          ? `已透過 ${providerName} 登入：${mappedUser.displayName}`
+          : `Signed in via ${providerName} as ${mappedUser.displayName}`;
+        setToast(msg);
+        window.setTimeout(() => {
+          setToast((curr) => (curr === msg ? null : curr));
+        }, 2500);
+      }
+    };
+
+    const {
+      data: { subscription },
+    } = supabase.auth.onAuthStateChange((event, session) => {
+      if (!active) return;
+      if (session?.user) {
+        const mapped = mapSupabaseUser(session.user);
+        void applyCloudSession(mapped, event === 'SIGNED_IN');
+      } else if (event === 'SIGNED_OUT' && isCloudUserId(currentUserRef.current?.id)) {
+        const guestDecks = loadDecksForUser(null);
+        const guestActive = loadActiveDeckIdForUser(null, guestDecks);
+        setCurrentUser(null);
+        setAvatarFailed(false);
+        setDecks(guestDecks);
+        setActiveDeckId(guestActive);
+        setPreviewState({ card: null });
+      }
+    });
+
+    void supabase.auth.getSession().then(({ data }) => {
+      if (!active || !data.session?.user) return;
+      void applyCloudSession(mapSupabaseUser(data.session.user), hadOAuthCode);
+    });
+
+    return () => {
+      active = false;
+      subscription.unsubscribe();
+    };
+  }, []);
+
+  // Debounced cloud backup for Google / Discord signed-in accounts
+  useEffect(() => {
+    const uid = currentUser?.id;
+    if (!isCloudUserId(uid) || !uid) return;
+    const timer = window.setTimeout(() => {
+      void saveCloudDecks(uid, decks, activeDeckId);
+    }, 600);
+    return () => window.clearTimeout(timer);
+  }, [decks, activeDeckId, currentUser]);
 
   useEffect(() => {
     try {
@@ -625,11 +770,20 @@ export function App() {
     );
   };
 
-  const handleLogout = () => {
+  const handleLogout = async () => {
+    const wasCloud = isCloudUserId(currentUser?.id);
     logoutUser();
+    if (wasCloud) {
+      try {
+        await getSupabaseClient().auth.signOut({ scope: 'local' });
+      } catch {
+        // ignore network sign-out errors
+      }
+    }
     const guestDecks = loadDecksForUser(null);
     const guestActive = loadActiveDeckIdForUser(null, guestDecks);
     setCurrentUser(null);
+    setAvatarFailed(false);
     setDecks(guestDecks);
     setActiveDeckId(guestActive);
     setPreviewState({ card: null });
@@ -752,10 +906,26 @@ export function App() {
                   type="button"
                   className="nav-user-chip"
                   onClick={() => setPageView('my-decks')}
-                  title={`@${currentUser.username}`}
+                  title={
+                    currentUser.provider === 'google'
+                      ? `Google · ${currentUser.email || currentUser.username}`
+                      : currentUser.provider === 'discord'
+                        ? `Discord · ${currentUser.username}`
+                        : `@${currentUser.username}`
+                  }
                 >
                   <span className="nav-user-chip__avatar">
-                    {currentUser.displayName.slice(0, 1).toUpperCase()}
+                    {currentUser.avatarUrl && !avatarFailed ? (
+                      <img
+                        src={currentUser.avatarUrl}
+                        alt=""
+                        className="nav-user-chip__avatar-img"
+                        referrerPolicy="no-referrer"
+                        onError={() => setAvatarFailed(true)}
+                      />
+                    ) : (
+                      currentUser.displayName.slice(0, 1).toUpperCase()
+                    )}
                   </span>
                   <span className="nav-user-chip__name">{currentUser.displayName}</span>
                 </button>
@@ -1193,9 +1363,14 @@ export function App() {
       {/* Dialogs */}
       <AuthDialog
         open={showAuthModal}
-        onClose={() => setShowAuthModal(false)}
+        onClose={() => {
+          setShowAuthModal(false);
+          setOauthError(null);
+        }}
         locale={locale}
         guestCreatedDeckCount={currentUser ? 0 : userCreatedDeckCount}
+        oauthError={oauthError}
+        onClearOAuthError={() => setOauthError(null)}
         onAuthSuccess={handleAuthSuccess}
       />
 

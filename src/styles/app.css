@@ -3551,6 +3551,15 @@ dialog.native-dialog::backdrop {
   color: #fff;
   font-size: 0.75rem;
   font-weight: 700;
+  overflow: hidden;
+  flex-shrink: 0;
+}
+
+.nav-user-chip__avatar-img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
 }
 
 .nav-user-chip__name {
@@ -3588,6 +3597,118 @@ dialog.native-dialog::backdrop {
   border-radius: 0.6rem;
   background: var(--bg-elevated);
   border: 1px solid var(--border);
+}
+
+.auth-oauth-group {
+  display: grid;
+  gap: 0.55rem;
+}
+
+.auth-oauth-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.55rem;
+  width: 100%;
+  padding: 0.58rem 0.85rem;
+  border-radius: 0.55rem;
+  font-size: 0.88rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: transform 0.12s ease, opacity 0.15s ease, border-color 0.15s ease, background-color 0.15s ease;
+}
+
+.auth-oauth-btn:disabled {
+  opacity: 0.65;
+  cursor: wait;
+}
+
+.auth-oauth-btn--google {
+  background: var(--bg-surface);
+  color: var(--text-main);
+  border: 1px solid var(--border);
+}
+
+.auth-oauth-btn--google:hover:not(:disabled) {
+  border-color: #4285f4;
+  background: var(--bg-hover);
+}
+
+.auth-oauth-btn--discord {
+  background: #5865f2;
+  color: #fff;
+  border: 1px solid #4752c4;
+}
+
+.auth-oauth-btn--discord:hover:not(:disabled) {
+  background: #4752c4;
+}
+
+.auth-divider {
+  display: flex;
+  align-items: center;
+  gap: 0.65rem;
+  color: var(--text-muted);
+  font-size: 0.78rem;
+}
+
+.auth-divider::before,
+.auth-divider::after {
+  content: '';
+  flex: 1;
+  height: 1px;
+  background: var(--border);
+}
+
+.auth-oauth-setup {
+  display: grid;
+  gap: 0.55rem;
+  padding: 0.75rem;
+  border-radius: 0.65rem;
+  background: rgba(245, 158, 11, 0.1);
+  border: 1px solid rgba(245, 158, 11, 0.35);
+  font-size: 0.8rem;
+}
+
+.auth-oauth-setup p {
+  margin: 0;
+  color: var(--text-muted);
+  line-height: 1.4;
+}
+
+.auth-oauth-copy-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding: 0.4rem 0.55rem;
+  border-radius: 0.45rem;
+  background: var(--bg-surface);
+  border: 1px solid var(--border);
+}
+
+.auth-oauth-copy-row > div {
+  min-width: 0;
+  display: grid;
+  gap: 0.12rem;
+}
+
+.auth-oauth-copy-label {
+  font-size: 0.7rem;
+  color: var(--text-muted);
+}
+
+.auth-oauth-copy-row code {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 0.73rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.auth-oauth-dashboard-link {
+  justify-content: center;
+  text-decoration: none;
 }
 
 .auth-tab {

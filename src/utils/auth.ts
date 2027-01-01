@@ -18,10 +18,19 @@ export interface StoredUser {
   createdAt: string;
 }
 
+export type AuthProviderKind = 'local' | 'google' | 'discord';
+
 export interface AuthUser {
   id: string;
   username: string;
   displayName: string;
+  email?: string;
+  avatarUrl?: string;
+  provider?: AuthProviderKind;
+}
+
+export function isCloudUserId(userId: string | null | undefined): boolean {
+  return Boolean(userId && userId.startsWith('sb-'));
 }
 
 export type AuthErrorCode =
@@ -133,6 +142,7 @@ export function getCurrentUser(): AuthUser | null {
       id: found.id,
       username: found.username,
       displayName: found.displayName,
+      provider: 'local',
     };
   } catch {
     return null;
