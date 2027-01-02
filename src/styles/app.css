@@ -3647,6 +3647,7 @@ dialog.native-dialog::backdrop {
   justify-content: center;
   gap: 0.55rem;
   width: 100%;
+  min-height: 44px;
   padding: 0.58rem 0.85rem;
   border-radius: 0.55rem;
   font-size: 0.88rem;

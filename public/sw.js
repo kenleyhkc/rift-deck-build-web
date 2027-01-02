@@ -51,10 +51,10 @@ self.addEventListener('fetch', (event) => {
 
   if (url.origin !== self.location.origin) return;
 
-  // Navigation requests: network-first so new deployments appear immediately, fallback to cached shell offline
+  // Navigation requests: network-first bypassing HTTP cache so new deployments appear immediately
   if (request.mode === 'navigate') {
     event.respondWith(
-      fetch(request)
+      fetch(new Request(request, { cache: 'no-cache' }))
         .then((response) => {
           if (response && response.ok) {
             const copy = response.clone();

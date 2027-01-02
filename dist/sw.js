@@ -1,10 +1,10 @@
-const CACHE_VERSION = '2027-01-02T02-48-37-962Z';
+const CACHE_VERSION = '2027-01-02T07-06-46-276Z';
 const APP_CACHE = `riftfield-app-${CACHE_VERSION}`;
 const IMAGE_CACHE = 'riftfield-card-images-v1';
 const PRECACHE_URLS = [
   "./",
-  "./assets/index-CaPFqXqS.css",
-  "./assets/index-Csjr0o5k.js",
+  "./assets/index-58zOQk5g.css",
+  "./assets/index-B79NE5RS.js",
   "./data/cards.json",
   "./data/top4-meta.json",
   "./icons/apple-touch-icon.png",
@@ -62,10 +62,10 @@ self.addEventListener('fetch', (event) => {
 
   if (url.origin !== self.location.origin) return;
 
-  // Navigation requests: network-first so new deployments appear immediately, fallback to cached shell offline
+  // Navigation requests: network-first bypassing HTTP cache so new deployments appear immediately
   if (request.mode === 'navigate') {
     event.respondWith(
-      fetch(request)
+      fetch(new Request(request, { cache: 'no-cache' }))
         .then((response) => {
           if (response && response.ok) {
             const copy = response.clone();
