@@ -20,6 +20,7 @@ import {
   Save,
   Search,
   Smartphone,
+  Sparkles,
   Sun,
   BarChart3,
 } from 'lucide-react';
@@ -63,6 +64,8 @@ import {
 } from './components/DeckModals';
 import { MyDecksView, isSampleDeck } from './components/MyDecksView';
 import { AuthDialog } from './components/AuthDialog';
+import { DeckAnalysisDialog } from './components/DeckAnalysisDialog';
+import type { SuggestedCardAction } from './utils/deckAnalysis';
 import {
   AuthUser,
   getCurrentUser,
@@ -164,6 +167,7 @@ export function App() {
   // Modals & Popovers
   const [showCreateModal, setShowCreateModal] = useState(false);
   const [showAuthModal, setShowAuthModal] = useState(false);
+  const [showAnalysisModal, setShowAnalysisModal] = useState(false);
   const [showBulkModal, setShowBulkModal] = useState(false);
   const [showInlineFinder, setShowInlineFinder] = useState<boolean>(() => {
     try {
@@ -1318,6 +1322,14 @@ export function App() {
                   <CopyPlus size={15} />
                   <span>{t(locale, 'duplicateDeck')}</span>
                 </button>
+                <button
+                  type="button"
+                  className="btn btn--accent btn--sm"
+                  onClick={() => setShowAnalysisModal(true)}
+                >
+                  <Sparkles size={15} />
+                  <span>{t(locale, 'aiAnalysisBtn')}</span>
+                </button>
               </div>
             </div>
 
@@ -1593,6 +1605,44 @@ export function App() {
 
       {activeDeck && (
         <>
+          <DeckAnalysisDialog
+            open={showAnalysisModal}
+            onClose={() => setShowAnalysisModal(false)}
+            deck={activeDeck}
+            allCards={cards}
+            cardMap={cardMap}
+            allowedDomains={allowedDomains}
+            top4Meta={top4Meta}
+            locale={locale}
+            isCloudSignedIn={isCloudUserId(currentUser?.id)}
+            onOpenAuth={() => {
+              setShowAnalysisModal(false);
+              setShowAuthModal(true);
+            }}
+            onApplyRuneSplit={(entries) => {
+              updateActiveDeck((d) => ({ ...d, runes: entries }));
+              showToast(
+                locale === 'zh-Hant'
+                  ? '已更新 12 張符文配置'
+                  : 'Updated 12-Rune split'
+              );
+            }}
+            onApplySuggestedCard={(action: SuggestedCardAction) => {
+              if (action.targetZone === 'champion') {
+                handleAddCard(action.card, 'champion');
+                return;
+              }
+              if (action.delta < 0) {
+                const targetZone =
+                  action.targetZone === 'sideboard' ? 'sideboard' : 'main';
+                handleAdjustEntry(targetZone, action.card.id, action.delta);
+                showToast(`-1 ${action.card.name}`);
+              } else {
+                handleAddCard(action.card, action.targetZone);
+              }
+            }}
+          />
+
           <BulkEditDialog
             open={showBulkModal}
             onClose={() => setShowBulkModal(false)}

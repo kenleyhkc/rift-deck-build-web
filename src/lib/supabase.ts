@@ -1,6 +1,7 @@
 import { createClient, SupabaseClient, User } from '@supabase/supabase-js';
 import { Deck } from '../types/riftbound';
 import type { AuthProviderKind, AuthUser } from '../utils/auth';
+import type { RawAiAnalysisPayload } from '../utils/deckAnalysis';
 
 const viteEnv = (import.meta as { env?: Record<string, string | undefined> }).env;
 export const SUPABASE_PROJECT_REF = 'imehqdtsvrsjpeqmueka';
@@ -209,5 +210,198 @@ export async function saveCloudDecks(
   } catch {
     // fail quietly so offline PWA deck editing keeps working
     return false;
+  }
+}
+
+export type EdgeAiInvokeResult =
+  | { ok: true; model: string; report: RawAiAnalysisPayload }
+  | {
+      ok: false;
+      code: 'not_signed_in' | 'missing_api_key' | 'request_failed';
+      message: string;
+    };
+
+export async function requestEdgeAiAnalysis(
+  payload: unknown
+): Promise<EdgeAiInvokeResult> {
+  try {
+    const supabase = getSupabaseClient();
+    const {
+      data: { session },
+    } = await supabase.auth.getSession();
+
+    if (!session?.access_token) {
+      return {
+        ok: false,
+        code: 'not_signed_in',
+        message: 'Sign in with Google or Discord (or use a personal Gemini API key) to run Deep AI Strategy.',
+      };
+    }
+
+    const res = await fetch(`${SUPABASE_URL}/functions/v1/analyze-deck`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        apikey: SUPABASE_PUBLISHABLE_KEY,
+        Authorization: `Bearer ${session.access_token}`,
+      },
+      body: JSON.stringify(payload),
+    });
+
+    const json = (await res.json().catch(() => ({}))) as {
+      model?: string;
+      report?: RawAiAnalysisPayload;
+      code?: string;
+      error?: string;
+    };
+
+    if (!res.ok) {
+      if (json.code === 'missing_api_key') {
+        return {
+          ok: false,
+          code: 'missing_api_key',
+          message: json.error || 'Server Gemini API key is not set yet.',
+        };
+      }
+      return {
+        ok: false,
+        code: 'request_failed',
+        message: json.error || `Request failed (${res.status})`,
+      };
+    }
+
+    return {
+      ok: true,
+      model: json.model || 'gemini-helium',
+      report: json.report || {},
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      code: 'request_failed',
+      message: err instanceof Error ? err.message : 'Network error',
+    };
+  }
+}
+
+function extractRestInteractionText(data: Record<string, unknown>): string {
+  if (typeof data.output_text === 'string' && data.output_text.trim()) {
+    return data.output_text;
+  }
+  const outputs = data.outputs as Array<Record<string, unknown>> | undefined;
+  if (Array.isArray(outputs)) {
+    const text = outputs
+      .filter((o) => o?.type === 'text' && typeof o.text === 'string')
+      .map((o) => o.text as string)
+      .join('');
+    if (text.trim()) return text;
+  }
+  const steps = data.steps as Array<Record<string, unknown>> | undefined;
+  if (Array.isArray(steps)) {
+    for (let i = steps.length - 1; i >= 0; i--) {
+      const content = steps[i]?.content as Array<Record<string, unknown>> | undefined;
+      if (Array.isArray(content)) {
+        const text = content
+          .filter((c) => c?.type === 'text' && typeof c.text === 'string')
+          .map((c) => c.text as string)
+          .join('');
+        if (text.trim()) return text;
+      }
+    }
+  }
+  return '{}';
+}
+
+export async function requestByokGeminiAnalysis(
+  apiKey: string,
+  payload: { locale?: string; [key: string]: unknown }
+): Promise<{ ok: true; model: string; report: RawAiAnalysisPayload } | { ok: false; message: string }> {
+  try {
+    const model = 'gemini-helium';
+    const isZh = payload.locale === 'zh-Hant';
+    const systemInstruction = isZh
+      ? '你是資深 Riftbound 卡牌構築教練。只能使用輸入資料中實際出現的牌名與規則效果，嚴禁編造不存在的卡片或勝率百分比。cuts 只能選目前牌組裡有的牌；adds 請優先從 top4Candidates 或同領域合法單卡中挑選。請用繁體中文回傳 JSON。'
+      : 'You are an expert Riftbound TCG deck coach. Ground every observation strictly in the provided decklist, card rules text, and top4Candidates. Never invent cards or win-rate percentages. Return JSON only.';
+
+    const res = await fetch('https://generativelanguage.googleapis.com/v1beta/interactions', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'x-goog-api-key': apiKey.trim(),
+      },
+      body: JSON.stringify({
+        model,
+        store: false,
+        system_instruction: systemInstruction,
+        input: JSON.stringify(payload),
+        response_format: {
+          type: 'text',
+          mime_type: 'application/json',
+          schema: {
+            type: 'object',
+            properties: {
+              archetypeSummary: { type: 'string' },
+              gameplan: { type: 'string' },
+              strengths: { type: 'array', items: { type: 'string' } },
+              weaknesses: { type: 'array', items: { type: 'string' } },
+              mulliganGuide: { type: 'string' },
+              sideboardPlan: { type: 'string' },
+              cuts: {
+                type: 'array',
+                items: {
+                  type: 'object',
+                  properties: {
+                    cardName: { type: 'string' },
+                    zone: { type: 'string', enum: ['main', 'sideboard'] },
+                    reason: { type: 'string' },
+                  },
+                  required: ['cardName', 'reason'],
+                },
+              },
+              adds: {
+                type: 'array',
+                items: {
+                  type: 'object',
+                  properties: {
+                    cardName: { type: 'string' },
+                    zone: { type: 'string', enum: ['main', 'sideboard', 'battlefield'] },
+                    reason: { type: 'string' },
+                  },
+                  required: ['cardName', 'reason'],
+                },
+              },
+            },
+            required: [
+              'archetypeSummary',
+              'gameplan',
+              'strengths',
+              'weaknesses',
+              'mulliganGuide',
+              'sideboardPlan',
+              'cuts',
+              'adds',
+            ],
+          },
+        },
+      }),
+    });
+
+    const data = (await res.json().catch(() => ({}))) as Record<string, unknown>;
+    if (!res.ok) {
+      const errObj = data.error as { message?: string } | undefined;
+      return {
+        ok: false,
+        message: errObj?.message || `Gemini API returned ${res.status}`,
+      };
+    }
+
+    const rawText = extractRestInteractionText(data);
+    const parsed = JSON.parse(rawText) as RawAiAnalysisPayload;
+    return { ok: true, model, report: parsed };
+  } catch (err) {
+    return {
+      ok: false,
+      message: err instanceof Error ? err.message : 'Gemini request failed',
+    };
   }
 }
