@@ -733,14 +733,37 @@ export function App() {
     toZone: 'main' | 'sideboard' | 'considering',
     cardId: string
   ) => {
+    if (fromZone === toZone || !activeDeck) return;
+    const existing = activeDeck[fromZone].find((e) => e.cardId === cardId);
+    if (!existing) return;
+
     updateActiveDeck((d) => {
       const fromList = d[fromZone];
-      const existing = fromList.find((e) => e.cardId === cardId);
-      if (!existing) return d;
+      const entry = fromList.find((e) => e.cardId === cardId);
+      if (!entry) return d;
       const nextFrom = adjustZoneList(fromList, cardId, -1);
       const nextTo = adjustZoneList(d[toZone], cardId, 1);
       return { ...d, [fromZone]: nextFrom, [toZone]: nextTo };
     });
+
+    if (
+      previewState.card?.id === cardId &&
+      previewState.zone === fromZone &&
+      existing.qty <= 1
+    ) {
+      setPreviewState((prev) => ({ ...prev, zone: toZone }));
+    }
+
+    const movedCard = cardMap.get(cardId);
+    if (movedCard) {
+      const zoneLabel =
+        toZone === 'main'
+          ? t(locale, 'mainZone')
+          : toZone === 'sideboard'
+            ? t(locale, 'sideboardZone')
+            : t(locale, 'consideringZone');
+      showToast(`1x ${movedCard.name} → ${zoneLabel}`);
+    }
   };
 
   const handleAutoFillRunes = () => {
@@ -1406,6 +1429,19 @@ export function App() {
                     onSwapPrinting={handleSwapPrinting}
                     onQuickAdd={handleAddCard}
                     onExpandPreview={() => setShowPreviewModal(true)}
+                    onMoveZone={
+                      previewState.card &&
+                      (previewState.zone === 'main' ||
+                        previewState.zone === 'sideboard' ||
+                        previewState.zone === 'considering')
+                        ? (toZone) =>
+                            handleMoveEntry(
+                              previewState.zone as 'main' | 'sideboard' | 'considering',
+                              toZone,
+                              previewState.card!.id
+                            )
+                        : undefined
+                    }
                     onAdjustQty={
                       previewState.card &&
                       previewState.zone &&
@@ -1708,6 +1744,19 @@ export function App() {
         customTag={effectivePreviewTag}
         onSwapPrinting={handleSwapPrinting}
         onQuickAdd={handleAddCard}
+        onMoveZone={
+          previewState.card &&
+          (previewState.zone === 'main' ||
+            previewState.zone === 'sideboard' ||
+            previewState.zone === 'considering')
+            ? (toZone) =>
+                handleMoveEntry(
+                  previewState.zone as 'main' | 'sideboard' | 'considering',
+                  toZone,
+                  previewState.card!.id
+                )
+            : undefined
+        }
         onAdjustQty={
           previewState.card &&
           previewState.zone &&

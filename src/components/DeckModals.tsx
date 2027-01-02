@@ -860,6 +860,7 @@ export const CardPreviewDialog: React.FC<{
   customTag?: string;
   onSwapPrinting?: (newCardId: string) => void;
   onAdjustQty?: (delta: number) => void;
+  onMoveZone?: (toZone: 'main' | 'sideboard' | 'considering') => void;
   onEditTag?: () => void;
   onQuickAdd?: (card: RiftCard, zone: DeckZone) => void;
 }> = ({
@@ -873,6 +874,7 @@ export const CardPreviewDialog: React.FC<{
   customTag,
   onSwapPrinting,
   onAdjustQty,
+  onMoveZone,
   onEditTag,
   onQuickAdd,
 }) => {
@@ -892,6 +894,7 @@ export const CardPreviewDialog: React.FC<{
         customTag={customTag}
         onSwapPrinting={onSwapPrinting}
         onAdjustQty={onAdjustQty}
+        onMoveZone={onMoveZone}
         onEditTag={onEditTag}
         onQuickAdd={onQuickAdd}
         inModal

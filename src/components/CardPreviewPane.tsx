@@ -1,5 +1,5 @@
 import React from 'react';
-import { RefreshCw, Tag, Plus, Minus, Sparkles, Maximize2 } from 'lucide-react';
+import { RefreshCw, Tag, Plus, Minus, Sparkles, Maximize2, ArrowRightLeft } from 'lucide-react';
 import { DeckZone, Locale, RiftCard } from '../types/riftbound';
 import { getPrintingsForCard } from '../utils/rules';
 import { t } from '../utils/i18n';
@@ -14,6 +14,7 @@ interface CardPreviewPaneProps {
   customTag?: string;
   onSwapPrinting?: (newCardId: string) => void;
   onAdjustQty?: (delta: number) => void;
+  onMoveZone?: (toZone: 'main' | 'sideboard' | 'considering') => void;
   onEditTag?: () => void;
   onQuickAdd?: (card: RiftCard, zone: DeckZone) => void;
   onExpandPreview?: () => void;
@@ -29,6 +30,7 @@ export const CardPreviewPane: React.FC<CardPreviewPaneProps> = ({
   customTag,
   onSwapPrinting,
   onAdjustQty,
+  onMoveZone,
   onEditTag,
   onQuickAdd,
   onExpandPreview,
@@ -152,6 +154,46 @@ export const CardPreviewPane: React.FC<CardPreviewPaneProps> = ({
                 <span>{customTag || t(locale, 'editTag')}</span>
               </button>
             )}
+
+            {onMoveZone &&
+              qtyInZone !== undefined &&
+              qtyInZone > 0 &&
+              (activeZone === 'main' ||
+                activeZone === 'sideboard' ||
+                activeZone === 'considering') && (
+                <div className="preview-move-btns">
+                  {activeZone !== 'main' && (
+                    <button
+                      type="button"
+                      className="btn btn--secondary btn--xs"
+                      onClick={() => onMoveZone('main')}
+                    >
+                      <Plus size={12} />
+                      <span>{t(locale, 'moveToMain')}</span>
+                    </button>
+                  )}
+                  {activeZone !== 'sideboard' && (
+                    <button
+                      type="button"
+                      className="btn btn--secondary btn--xs"
+                      onClick={() => onMoveZone('sideboard')}
+                    >
+                      <ArrowRightLeft size={12} />
+                      <span>{t(locale, 'moveToSide')}</span>
+                    </button>
+                  )}
+                  {activeZone !== 'considering' && (
+                    <button
+                      type="button"
+                      className="btn btn--secondary btn--xs"
+                      onClick={() => onMoveZone('considering')}
+                    >
+                      <Sparkles size={12} />
+                      <span>{t(locale, 'moveToConsider')}</span>
+                    </button>
+                  )}
+                </div>
+              )}
 
             {qtyInZone === undefined && onQuickAdd && (
               <div className="preview-quick-btns">

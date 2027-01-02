@@ -251,14 +251,15 @@ export const DeckWorkspace: React.FC<DeckWorkspaceProps> = ({
               <Plus size={12} />
             </button>
           )}
-          {zone === 'main' && (
+          {zone !== 'considering' && (
             <button
               type="button"
               className="btn-icon-xs"
               title={t(locale, 'moveToConsider')}
+              aria-label={`${t(locale, 'moveToConsider')} (${card.name})`}
               onClick={(e) => {
                 e.stopPropagation();
-                onMoveEntry('main', 'considering', card.id);
+                onMoveEntry(zone, 'considering', card.id);
               }}
             >
               <Sparkles size={12} />
@@ -743,6 +744,14 @@ export const DeckWorkspace: React.FC<DeckWorkspaceProps> = ({
                             onClick={() => onMoveEntry('main', 'sideboard', card.id)}
                           >
                             <ArrowRightLeft size={12} />
+                          </button>
+                          <button
+                            type="button"
+                            className="btn-icon-xs"
+                            title={t(locale, 'moveToConsider')}
+                            onClick={() => onMoveEntry('main', 'considering', card.id)}
+                          >
+                            <Sparkles size={12} />
                           </button>
                           <button
                             type="button"

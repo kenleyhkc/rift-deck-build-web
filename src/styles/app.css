@@ -1374,6 +1374,19 @@ textarea {
   display: inline-flex;
 }
 
+@media (hover: none), (pointer: coarse) {
+  .secondary-zone .deck-row__hover-actions {
+    display: inline-flex;
+  }
+}
+
+.preview-move-btns {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+  width: 100%;
+}
+
 .deck-row.is-previewing,
 .compact-slot-row.is-previewing,
 .condensed-table tr.is-previewing td {
